@@ -381,7 +381,7 @@ async function handleScaffold(args: Record<string, unknown>, repo: string, out: 
   // Same as the CLI: the compiled artifacts go to rea, when it is installed;
   // `rea: "on"` without rea refuses before anything is written.
   const opaque = opaqueArtifacts(inv.files);
-  const reaHint = 'Install rea (`npx rea-agents setup`) or call again with rea: "auto" or "off".';
+  const reaHint = `Propose installing rea to the user (\`${REA_INSTALL_COMMAND.join(" ")}\`, run only on their yes) or call again with rea: "auto" or "off".`;
   try {
     assertReaAvailable(reaMode, opaque);
   } catch (e) {

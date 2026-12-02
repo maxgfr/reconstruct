@@ -13,6 +13,7 @@ import { detectCandidates } from "./detect/candidates.js";
 import { detectStylingLibraries } from "./design.js";
 import { extractDependencies, extractScripts, extractEnvVarSources, collectByCategory } from "./adapters/generic.js";
 import { buildEvidence } from "./evidence.js";
+import { REA_INSTALL_COMMAND } from "./rea.js";
 import { detectRoutes } from "./adapters/registry.js";
 import { cmp } from "./adapters/util.js";
 import { cachedRead, withReadCache } from "./read-cache.js";
@@ -168,7 +169,7 @@ function computeUnknowns(repo: string, stack: StackInfo, routes: RouteInfo[], hi
   if (opaque.length > 0) {
     const shown = opaque.slice(0, 5).join(", ") + (opaque.length > 5 ? ` and ${opaque.length - 5} more` : "");
     u.push(
-      `Compiled artifacts with no source in the repo were found (${shown}) — what they do is invisible to source analysis. When the rea MCP server is installed, the scaffold already inspected them (\`--rea\`, default auto): start from \`evidence/rea/INDEX.json\`, cite its \`rea:ev_…\` ids, and dig further with rea's tools (\`open_binary\` / \`inspect_artifact\`, \`inspect_wasm_artifact\`, \`analyze_javascript_application\` for an ASAR), exporting into \`evidence/rea/\` — see \`references/rea-companion.md\`. No \`evidence/rea/INDEX.json\` means rea is not installed: propose installing it to the user (\`--install-rea\`, i.e. \`npm install --global rea-agents\`), re-scaffold after their go-ahead, and meanwhile record each artifact's role as an unknown rather than guessing it.`,
+      `Compiled artifacts with no source in the repo were found (${shown}) — what they do is invisible to source analysis. When the rea MCP server is installed, the scaffold already inspected them (\`--rea\`, default auto): start from \`evidence/rea/INDEX.json\`, cite its \`rea:ev_…\` ids, and dig further with rea's tools (\`open_binary\` / \`inspect_artifact\`, \`inspect_wasm_artifact\`, \`analyze_javascript_application\` for an ASAR), exporting into \`evidence/rea/\` — see \`references/rea-companion.md\`. No \`evidence/rea/INDEX.json\` means rea is not installed: propose installing it to the user (\`--install-rea\`, i.e. \`${REA_INSTALL_COMMAND.join(" ")}\`), run it only on their explicit yes, re-scaffold after the install, and meanwhile record each artifact's role as an unknown rather than guessing it.`,
     );
   }
   return u;

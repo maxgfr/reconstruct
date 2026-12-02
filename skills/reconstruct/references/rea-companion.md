@@ -47,18 +47,22 @@ installed. The CLI summary says `rea: not installed`, and `reconstruct_scaffold`
 `rea.install`. rea's MCP tools (`binary_session`, `open_binary`, …) are in your tool list only
 if the user registered rea with this agent.
 
-**Propose the install; never do it unasked.** Tell the user what rea would unlock *for this repo*
-(name the artifacts) and what will run:
+**Propose the install; never do it unasked.** A global npm install changes the user's system, so
+it is their decision. Tell them what rea would unlock *for this repo* (name the artifacts) and
+the exact command, and run it only on their explicit yes (or let them run it themselves):
 
 ```bash
 node scripts/analyze.mjs --install-rea        # explains, shows the command, asks — or, after their yes:
-node scripts/analyze.mjs --install-rea --yes  # = npm install --global rea-agents
+node scripts/analyze.mjs --install-rea --yes  # = npm install --global rea-agents@6.10.1 (pinned)
 ```
+
+The version is pinned (`REA_VERSION` in `src/rea.ts`), never a floating latest.
 
 It needs Node 22.23.4+, 24.22.1+ or 26.12.1+. After the install, re-scaffold so the artifacts get
 inspected (`force: true` / `--force` if the tree is already enriched, or scaffold into a fresh
 `--out`). `rea setup` additionally registers rea's MCP server with their agents, which gives you its
-tools for the deeper loop below. Deep engines are optional and theirs to add: Ghidra 12.1 +
+tools for the deeper loop below. It edits their agents' configuration: it is theirs to run, never
+yours. Deep engines are optional and theirs to add: Ghidra 12.1 +
 JDK 21 (`GHIDRA_INSTALL_DIR`), Hopper, IDA, WABT (`REA_WABT_BIN_DIRECTORY`). `rea doctor --json`
 checks them.
 

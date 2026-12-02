@@ -172,7 +172,7 @@ Always account for these — they rarely live in a single feature:
   routes (mark them in `INTERFACES.md`), roles/permissions.
 - **i18n**: locales and how translations load (`data/translations/`).
 - **Config & env**: `inventory.envVars` (names only) and `data/config/`; document required vs
-  optional.
+  optional. Names and placeholders only, never a secret value found there.
 - **External services**: payment, email, storage, analytics, queues, third-party APIs — from
   dependencies + env vars.
 - **Observability & errors**: logging, error tracking, health checks.

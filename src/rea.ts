@@ -105,7 +105,9 @@ export function locateRea(env: NodeJS.ProcessEnv = process.env): string | null {
  */
 export function assertReaAvailable(mode: ReaMode, artifacts: string[], env: NodeJS.ProcessEnv = process.env): void {
   if (mode === "on" && artifacts.length > 0 && !locateRea(env)) {
-    throw new Error("--rea on: the rea executable was not found (set REA_BIN, or install it: `npx rea-agents setup`, Node 22+)");
+    throw new Error(
+      `--rea on: the rea executable was not found (set REA_BIN, or install it with the user's approval: \`${REA_INSTALL_COMMAND.join(" ")}\`, Node 22+)`,
+    );
   }
 }
 
@@ -557,8 +559,16 @@ export function formatReaReport(r: ReaReport, total: number, mode: ReaMode = "au
 // interactively, or with `--yes` once they have agreed to an agent asking.
 // ---------------------------------------------------------------------------
 
+/**
+ * The rea release `--install-rea` installs: an exact version, never a floating
+ * latest, so the user approves a known package. The single source of the pin:
+ * the CLI, the MCP server and the docs all quote it (tests/rea-install.test.ts
+ * keeps them in step). Bump it deliberately, after checking the integration.
+ */
+export const REA_VERSION = "6.10.1";
+
 /** The global npm install that puts `rea` on PATH (what `--rea` looks for). */
-export const REA_INSTALL_COMMAND = ["npm", "install", "--global", "rea-agents"] as const;
+export const REA_INSTALL_COMMAND = ["npm", "install", "--global", `rea-agents@${REA_VERSION}`] as const;
 
 /**
  * rea's documented Node support: 22.x from 22.23.4, 24.x from 24.22.1, 26.x
@@ -603,7 +613,7 @@ export async function installRea(opts: { yes: boolean }, deps: InstallReaDeps): 
   log("  It inspects what source analysis cannot read: native libraries and executables, WebAssembly,");
   log("  .NET, Android, Electron and JavaScript apps. Once it is installed, every scaffold of a repo that");
   log("  ships compiled artifacts writes citable evidence into <out>/evidence/rea/ (--rea, default auto).");
-  log(`  This will run: ${command}   (MIT-licensed, from the npm registry)`);
+  log(`  This will run: ${command}   (a global install of rea ${REA_VERSION}, pinned; MIT-licensed, from the npm registry)`);
   if (!reaSupportsNode(deps.nodeVersion)) {
     log(`  ⚠ rea supports Node 22.23.4+, 24.22.1+ or 26.12.1+; this is Node ${deps.nodeVersion.replace(/^v/, "")} — it may refuse to run.`);
   }
