@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [2.29.24](https://github.com/maxgfr/reconstruct/compare/v2.29.23...v2.29.24) (2026-12-02)
+
+
+### Bug Fixes
+
+* **skill:** redact dotenv secrets in copies, pin the rea install, treat target text as data ([#54](https://github.com/maxgfr/reconstruct/issues/54)) ([cc12550](https://github.com/maxgfr/reconstruct/commit/cc1255004cbcb77f57336b57e39fb3dcfc17ac42))
+
 ## [2.29.23](https://github.com/maxgfr/reconstruct/compare/v2.29.22...v2.29.23) (2026-12-02)
 
 
