@@ -102,7 +102,7 @@ function compareBehavior(casesPath, opts) {
 }
 
 // src/analyze.ts
-import { basename as basename8, join as join39 } from "path";
+import { basename as basename8, join as join40 } from "path";
 
 // src/walk.ts
 import { createHash as createHash4 } from "crypto";
@@ -31490,6 +31490,458 @@ function staleEvidence(evidence, currentHash) {
   return out2;
 }
 
+// src/rea.ts
+import { spawn as spawn2 } from "child_process";
+import { createHash as createHash6 } from "crypto";
+import { accessSync as accessSync2, constants, mkdirSync as mkdirSync5, readFileSync as readFileSync26, rmSync as rmSync7, statSync as statSync16, writeFileSync as writeFileSync7 } from "fs";
+import { delimiter, isAbsolute as isAbsolute11, join as join38, resolve as resolve14 } from "path";
+var DEFAULT_TIMEOUT_MS3 = 18e4;
+var DEFAULT_MAX_ARTIFACTS = 25;
+var DEFAULT_BUDGET_MS = 20 * 6e4;
+var PROTOCOL_VERSION = "2025-06-18";
+var STATIC_TOOLS = /* @__PURE__ */ new Set([
+  "analyze_javascript_application",
+  "inspect_wasm_artifact",
+  "inspect_android_package",
+  "identify_flutter_build",
+  "inspect_managed_artifact",
+  "inspect_pe_resources",
+  "inspect_binary_layout",
+  "inspect_macho",
+  "inspect_go_binary",
+  "inspect_rust_binary",
+  "open_binary",
+  "inspect_artifact",
+  "binary_overview",
+  "close_binary",
+  "export_evidence_bundle"
+]);
+function locateRea(env = process.env) {
+  const executable = (p) => {
+    try {
+      if (!statSync16(p).isFile()) return false;
+      accessSync2(p, process.platform === "win32" ? constants.F_OK : constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (env.REA_BIN) {
+    const p = resolve14(env.REA_BIN);
+    return executable(p) ? p : null;
+  }
+  const names = process.platform === "win32" ? ["rea.cmd", "rea.exe", "rea"] : ["rea"];
+  for (const dir of (env.PATH ?? "").split(delimiter)) {
+    if (!dir || !isAbsolute11(dir)) continue;
+    for (const n of names) if (executable(join38(dir, n))) return join38(dir, n);
+  }
+  return null;
+}
+function assertReaAvailable(mode, artifacts, env = process.env) {
+  if (mode === "on" && artifacts.length > 0 && !locateRea(env)) {
+    throw new Error(
+      `--rea on: the rea executable was not found (set REA_BIN, or install it with the user's approval: \`${REA_INSTALL_COMMAND.join(" ")}\`, Node 22+)`
+    );
+  }
+}
+var LineSplitter = class {
+  partial = [];
+  /** The complete lines `chunk` finishes, trimmed, blank ones dropped. */
+  push(chunk) {
+    const lines = [];
+    let start2 = 0;
+    for (let nl = chunk.indexOf("\n"); nl !== -1; nl = chunk.indexOf("\n", start2)) {
+      this.partial.push(chunk.slice(start2, nl));
+      const line2 = this.partial.join("").trim();
+      this.partial = [];
+      if (line2) lines.push(line2);
+      start2 = nl + 1;
+    }
+    if (start2 < chunk.length) this.partial.push(chunk.slice(start2));
+    return lines;
+  }
+};
+function spawnTarget(command, platform = process.platform) {
+  if (platform !== "win32" || !/\.(cmd|bat)$/i.test(command)) return { command, shell: false };
+  return { command: `"${command.replace(/"/g, "")}"`, shell: true };
+}
+var StdioClient = class {
+  constructor(child) {
+    this.child = child;
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk) => this.onData(chunk));
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk) => {
+      if (this.stderr.length < 4096) this.stderr += chunk;
+    });
+    const fail2 = (why) => {
+      this.exited = new Error(`${why}${this.stderr.trim() ? `: ${this.stderr.trim().slice(0, 400)}` : ""}`);
+      for (const p of this.pending.values()) {
+        clearTimeout(p.timer);
+        p.reject(this.exited);
+      }
+      this.pending.clear();
+    };
+    child.on("error", (e) => fail2(`rea could not start (${e.message})`));
+    child.on("exit", (code, signal) => fail2(`rea exited (${signal ?? code})`));
+    child.stdin?.on("error", () => {
+    });
+  }
+  child;
+  nextId = 1;
+  lines = new LineSplitter();
+  pending = /* @__PURE__ */ new Map();
+  stderr = "";
+  exited = null;
+  onData(chunk) {
+    for (const line2 of this.lines.push(chunk)) this.onMessage(line2);
+  }
+  onMessage(line2) {
+    let msg;
+    try {
+      msg = JSON.parse(line2);
+    } catch {
+      return;
+    }
+    if (typeof msg.method === "string") {
+      if (msg.id !== void 0) this.send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "not supported by reconstruct" } });
+      return;
+    }
+    const p = typeof msg.id === "number" ? this.pending.get(msg.id) : void 0;
+    if (!p) return;
+    this.pending.delete(msg.id);
+    clearTimeout(p.timer);
+    if (msg.error) p.reject(new Error(String(msg.error.message ?? "rea returned an error")));
+    else p.resolve(msg.result);
+  }
+  send(msg) {
+    this.child.stdin?.write(`${JSON.stringify(msg)}
+`);
+  }
+  request(method, params, timeoutMs) {
+    if (this.exited) return Promise.reject(this.exited);
+    const id = this.nextId++;
+    return new Promise((resolvePromise, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        this.notify("notifications/cancelled", { requestId: id, reason: "timeout" });
+        reject(new Error(`${method} timed out after ${Math.round(timeoutMs / 1e3)}s`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve: resolvePromise, reject, timer });
+      this.send({ jsonrpc: "2.0", id, method, params });
+    });
+  }
+  notify(method, params) {
+    this.send({ jsonrpc: "2.0", method, ...params ? { params } : {} });
+  }
+  close() {
+    for (const p of this.pending.values()) clearTimeout(p.timer);
+    this.pending.clear();
+    this.child.stdin?.end();
+    this.child.kill();
+    this.child.stdout?.destroy();
+    this.child.stderr?.destroy();
+    this.child.unref();
+  }
+};
+function pathArg(tool) {
+  const props = Object.entries(tool.inputSchema?.properties ?? {}).filter(([, s]) => s?.type === void 0 || s.type === "string");
+  const required = new Set(tool.inputSchema?.required ?? []);
+  const named = (re) => props.find(([k]) => re.test(k) && required.has(k))?.[0] ?? props.find(([k]) => re.test(k))?.[0];
+  return named(/^(path|target|file|artifact|input)(_path)?$/i) ?? named(/path|target|file/i);
+}
+function callArgs2(tool, target) {
+  const arg = pathArg(tool);
+  if (!arg) return void 0;
+  const props = tool.inputSchema?.properties ?? {};
+  return { [arg]: target, ..."detail" in props ? { detail: "summary" } : {}, ..."provider_id" in props ? { provider_id: "auto" } : {} };
+}
+var SESSION = (tool) => ["open_binary", tool, "close_binary"];
+var OVERVIEW = SESSION("binary_overview");
+function probesFor(path) {
+  const lower = path.toLowerCase();
+  if (lower.endsWith(".asar")) return [["analyze_javascript_application"]];
+  if (lower.endsWith(".wasm")) return [["inspect_wasm_artifact"], ["inspect_binary_layout"]];
+  if (/\.(apk|aab|xapk)$/.test(lower)) return [["inspect_android_package"], ["identify_flutter_build"]];
+  if (/\.(dll|exe)$/.test(lower)) {
+    return [["inspect_managed_artifact"], ["inspect_binary_layout"], ["inspect_pe_resources"], ["inspect_go_binary"], ["inspect_rust_binary"], OVERVIEW];
+  }
+  if (/\.(so|dylib|node)$/.test(lower) || /\.so\.\d[\d.]*$/.test(lower) || !/\.[^/]+$/.test(lower)) {
+    return [["inspect_binary_layout"], SESSION("inspect_macho"), ["inspect_go_binary"], ["inspect_rust_binary"], OVERVIEW];
+  }
+  return [SESSION("inspect_artifact")];
+}
+function slug(path) {
+  return path.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "artifact";
+}
+function artifactSlugs(paths) {
+  const count2 = /* @__PURE__ */ new Map();
+  for (const p of new Set(paths)) count2.set(slug(p), (count2.get(slug(p)) ?? 0) + 1);
+  return new Map(
+    paths.map((p) => {
+      const base = slug(p);
+      return [p, (count2.get(base) ?? 0) > 1 ? `${base}-${createHash6("sha256").update(p).digest("hex").slice(0, 8)}` : base];
+    })
+  );
+}
+var EV_RE = /\bev_[0-9a-f]{64}\b/g;
+function errorText(result) {
+  const r = result;
+  const texts = (r?.content ?? []).map((c2) => typeof c2?.text === "string" ? c2.text : "");
+  const fromPayload = (v) => {
+    const e = v?.error;
+    if (!e) return void 0;
+    return typeof e === "string" ? e : String(e.message ?? "rea reported an error");
+  };
+  const clip2 = (s) => s.trim().slice(0, 400);
+  const structured = fromPayload(r?.structuredContent);
+  if (structured) return clip2(structured);
+  for (const t of texts) {
+    try {
+      const parsed2 = fromPayload(JSON.parse(t));
+      if (parsed2) return clip2(parsed2);
+    } catch {
+    }
+  }
+  return r?.isError ? clip2(texts.join(" ")) || "rea reported an error" : void 0;
+}
+async function runRea(repo, out2, artifacts, opts) {
+  const env = opts.env ?? process.env;
+  const dir = join38(out2, REA_EVIDENCE_DIR);
+  const previous = readPreviousIndex(dir);
+  if (opts.mode === "off" || artifacts.length === 0) {
+    forgetRemovedArtifacts(dir, previous, artifacts);
+    return { status: "unavailable", artifacts: [] };
+  }
+  assertReaAvailable(opts.mode, artifacts, env);
+  const bin = locateRea(env);
+  if (!bin) {
+    forgetRemovedArtifacts(dir, previous, artifacts);
+    return { status: "unavailable", artifacts: [] };
+  }
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS3;
+  const max = opts.maxArtifacts ?? DEFAULT_MAX_ARTIFACTS;
+  const deadline = Date.now() + (opts.budgetMs ?? DEFAULT_BUDGET_MS);
+  mkdirSync5(dir, { recursive: true });
+  const report = { status: "ran", bin, artifacts: [] };
+  let client;
+  try {
+    const target = spawnTarget(bin);
+    const child = spawn2(target.command, ["mcp"], { cwd: repo, env, stdio: ["pipe", "pipe", "pipe"], shell: target.shell });
+    const rpc = new StdioClient(child);
+    client = rpc;
+    await rpc.request("initialize", { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "reconstruct", version: "1" } }, timeoutMs);
+    rpc.notify("notifications/initialized");
+    const listed2 = await rpc.request("tools/list", {}, timeoutMs);
+    const tools = new Map((listed2.tools ?? []).filter((t) => STATIC_TOOLS.has(t.name)).map((t) => [t.name, t]));
+    const exportBundle = async (name2) => {
+      const exporter = tools.get("export_evidence_bundle");
+      const arg = exporter && pathArg(exporter);
+      if (!exporter || !arg) return void 0;
+      const rel2 = `${REA_EVIDENCE_DIR}/${name2}`;
+      const overwrite = "overwrite" in (exporter.inputSchema?.properties ?? {}) ? { overwrite: true } : {};
+      try {
+        const res = await rpc.request("tools/call", { name: exporter.name, arguments: { [arg]: join38(out2, rel2), ...overwrite } }, timeoutMs);
+        if (!errorText(res) && EV_RE.test(readFileSync26(join38(out2, rel2), "utf8"))) return rel2;
+      } catch {
+      } finally {
+        EV_RE.lastIndex = 0;
+      }
+      rmSync7(join38(out2, rel2), { force: true });
+      return void 0;
+    };
+    const slugs = artifactSlugs(artifacts);
+    for (const [i2, rel2] of artifacts.entries()) {
+      if (i2 >= max) {
+        report.artifacts.push({ path: rel2, status: "skipped", evidenceIds: [], error: `over the ${max}-artifact cap of one run` });
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        report.artifacts.push({ path: rel2, status: "skipped", evidenceIds: [], error: "over the run's time budget" });
+        continue;
+      }
+      const abs = join38(repo, rel2);
+      const results = {};
+      const succeeded = [];
+      const problems = [];
+      const bundles = [];
+      for (const chain of probesFor(rel2)) {
+        if (!chain.every((n) => tools.has(n))) continue;
+        const [first, ...rest] = chain;
+        const args2 = callArgs2(tools.get(first), abs);
+        if (!args2) continue;
+        const label = chain.length > 1 ? chain[1] : first;
+        if (Date.now() >= deadline) {
+          problems.push(`${label}: skipped \u2014 over the run's time budget`);
+          continue;
+        }
+        const close = rest.length ? rest[rest.length - 1] : void 0;
+        try {
+          const head = await rpc.request("tools/call", { name: first, arguments: args2 }, timeoutMs);
+          const opened = errorText(head);
+          if (opened) throw new Error(opened);
+          if (rest.length === 0) {
+            results[first] = head;
+            succeeded.push(first);
+            continue;
+          }
+          const read2 = rest[0];
+          const readArgs = "detail" in (tools.get(read2)?.inputSchema?.properties ?? {}) ? { detail: "summary" } : {};
+          const res = await rpc.request("tools/call", { name: read2, arguments: readArgs }, timeoutMs);
+          const readError = errorText(res);
+          if (readError) throw new Error(readError);
+          results[label] = { open_binary: head, [read2]: res };
+          const saved = await exportBundle(`${slugs.get(rel2)}.${read2}.bundle.json`);
+          if (saved) bundles.push(saved);
+          succeeded.push(label);
+        } catch (e) {
+          if (/rea exited|could not start/.test(e.message)) throw e;
+          problems.push(`${label}: ${e.message}`);
+        } finally {
+          if (close) await rpc.request("tools/call", { name: close, arguments: {} }, timeoutMs).catch(() => void 0);
+        }
+      }
+      if (succeeded.length === 0) {
+        report.artifacts.push({
+          path: rel2,
+          status: "failed",
+          evidenceIds: [],
+          error: problems.join("; ") || "no static rea tool on this server inspects this kind of artifact"
+        });
+        continue;
+      }
+      const file = `${slugs.get(rel2)}.json`;
+      const body2 = JSON.stringify({ artifact: rel2, tools: succeeded, results }, null, 2);
+      writeFileSync7(join38(dir, file), `${body2}
+`);
+      report.artifacts.push({
+        path: rel2,
+        status: "inspected",
+        tool: succeeded.join(", "),
+        file: `${REA_EVIDENCE_DIR}/${file}`,
+        evidenceIds: [...new Set(body2.match(EV_RE) ?? [])].sort(),
+        ...bundles.length ? { bundles } : {},
+        // What did not apply (a Go probe on a C library) or needs a backend
+        // the user has not installed (the native overview without Ghidra).
+        ...problems.length ? { notes: problems } : {}
+      });
+    }
+    if (report.artifacts.some((a) => a.status === "inspected")) {
+      const saved = await exportBundle("session.bundle.json");
+      if (saved) report.bundle = saved;
+    }
+  } catch (e) {
+    report.status = "failed";
+    report.error = e.message;
+  } finally {
+    client?.close();
+  }
+  pruneStaleEvidence(dir, previous, report);
+  writeFileSync7(join38(dir, "INDEX.json"), `${JSON.stringify(report, null, 2)}
+`);
+  return report;
+}
+function indexedFiles(index) {
+  return [...index.artifacts.flatMap((a) => [...a.file ? [a.file] : [], ...a.bundles ?? []]), ...index.bundle ? [index.bundle] : []].filter(
+    (rel2) => rel2.startsWith(`${REA_EVIDENCE_DIR}/`) && !rel2.slice(REA_EVIDENCE_DIR.length + 1).includes("/")
+  );
+}
+function readPreviousIndex(dir) {
+  try {
+    const index = JSON.parse(readFileSync26(join38(dir, "INDEX.json"), "utf8"));
+    return Array.isArray(index?.artifacts) ? index : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function pruneStaleEvidence(dir, previous, current) {
+  if (!previous) return;
+  const keep = new Set(indexedFiles(current));
+  for (const rel2 of indexedFiles(previous)) {
+    if (!keep.has(rel2)) rmSync7(join38(dir, rel2.slice(REA_EVIDENCE_DIR.length + 1)), { force: true });
+  }
+}
+function forgetRemovedArtifacts(dir, previous, artifacts) {
+  if (!previous) return;
+  const present = new Set(artifacts);
+  const gone = previous.artifacts.filter((a) => !present.has(a.path));
+  if (!gone.length) return;
+  const kept = { ...previous, artifacts: previous.artifacts.filter((a) => present.has(a.path)) };
+  if (!kept.artifacts.some((a) => a.status === "inspected")) delete kept.bundle;
+  pruneStaleEvidence(dir, previous, kept);
+  writeFileSync7(join38(dir, "INDEX.json"), `${JSON.stringify(kept, null, 2)}
+`);
+}
+function formatReaReport(r, total, mode = "auto") {
+  if (r.status === "unavailable") {
+    if (!total) return void 0;
+    if (mode === "off") return `  rea:      off (--rea off) \u2014 ${total} compiled artifact(s) left for the agent`;
+    return `  rea:      not installed \u2014 ${total} compiled artifact(s) the source walk cannot read. Install rea to inspect them: --install-rea (see references/rea-companion.md)`;
+  }
+  const n = (s) => r.artifacts.filter((a) => a.status === s).length;
+  if (r.status === "failed" && n("inspected") === 0) return `  rea:      failed \u2014 ${r.error ?? "unknown error"} (see ${REA_EVIDENCE_DIR}/INDEX.json)`;
+  const ids = r.artifacts.reduce((k, a) => k + a.evidenceIds.length, 0);
+  return `  rea:      inspected ${n("inspected")}/${total} compiled artifact(s) \xB7 ${ids} evidence id(s)${n("failed") ? ` \xB7 ${n("failed")} failed` : ""}${n("skipped") ? ` \xB7 ${n("skipped")} skipped` : ""} \u2192 ${REA_EVIDENCE_DIR}/INDEX.json`;
+}
+var REA_VERSION = "6.10.1";
+var REA_INSTALL_COMMAND = ["npm", "install", "--global", `rea-agents@${REA_VERSION}`];
+function reaSupportsNode(version) {
+  const [major = 0, minor = 0, patch = 0] = version.replace(/^v/, "").split(/[.-]/).map(Number);
+  const atLeast = (m, p) => minor > m || minor === m && patch >= p;
+  if (major === 22) return atLeast(23, 4);
+  if (major === 24) return atLeast(22, 1);
+  if (major === 26) return atLeast(12, 1);
+  return major > 26 && major % 2 === 0;
+}
+async function installRea(opts, deps) {
+  const { log } = deps;
+  const existing = locateRea(deps.env);
+  if (existing) {
+    log(`reconstruct --install-rea: rea is already installed (${existing}).`);
+    log("  Update it with `rea update`; check its engines with `rea doctor --json`.");
+    return 0;
+  }
+  const command = REA_INSTALL_COMMAND.join(" ");
+  log("reconstruct --install-rea: rea (https://github.com/morluto/rea) is not installed.");
+  log("  It inspects what source analysis cannot read: native libraries and executables, WebAssembly,");
+  log("  .NET, Android, Electron and JavaScript apps. Once it is installed, every scaffold of a repo that");
+  log("  ships compiled artifacts writes citable evidence into <out>/evidence/rea/ (--rea, default auto).");
+  log(`  This will run: ${command}   (a global install of rea ${REA_VERSION}, pinned; MIT-licensed, from the npm registry)`);
+  if (!reaSupportsNode(deps.nodeVersion)) {
+    log(`  \u26A0 rea supports Node 22.23.4+, 24.22.1+ or 26.12.1+; this is Node ${deps.nodeVersion.replace(/^v/, "")} \u2014 it may refuse to run.`);
+  }
+  if (!opts.yes) {
+    if (!deps.interactive) {
+      log("  Nothing was run: confirm with the user, then re-run with --install-rea --yes (or run the command yourself).");
+      return 2;
+    }
+    if (!await deps.ask("Install rea now? [y/N] ")) {
+      log("  Nothing was run. The command above installs it whenever you want.");
+      return 2;
+    }
+  }
+  const [npm, ...npmArgs] = REA_INSTALL_COMMAND;
+  const status = deps.run(process.platform === "win32" ? `${npm}.cmd` : npm, npmArgs);
+  if (status !== 0) {
+    log(`  \u2717 \`${command}\` exited ${status}. Fix the npm error above (permissions: use a Node version manager or set npm's prefix), then retry.`);
+    return 1;
+  }
+  const installed = locateRea(deps.env);
+  if (!installed) {
+    log("  \u2717 npm succeeded but `rea` is not on PATH \u2014 add npm's global bin directory to PATH, or point REA_BIN at it.");
+    return 1;
+  }
+  log(`  \u2713 rea installed (${installed}). Scaffolds now inspect compiled artifacts automatically.`);
+  if (deps.interactive && !opts.yes && await deps.ask("Register rea with your AI agents too (`rea setup` shows its plan first)? [y/N] ")) {
+    deps.run(installed, ["setup"]);
+  } else {
+    log("  Optional: `rea setup` registers rea's MCP server and skill with your agents (it shows its plan first).");
+  }
+  log("  Optional engines, checked with `rea doctor --provider <id> --json`: Ghidra 12.1 + JDK 21 (GHIDRA_INSTALL_DIR),");
+  log("  Hopper (`rea setup --install-hopper`), IDA; WABT 1.0.42 for WebAssembly (REA_WABT_BIN_DIRECTORY).");
+  return 0;
+}
+
 // src/adapters/nextjs.ts
 var CODE_PAGE_EXTS = /* @__PURE__ */ new Set([".tsx", ".ts", ".jsx", ".js"]);
 var PAGES_SPECIAL = /* @__PURE__ */ new Set(["_app", "_document", "_error", "middleware"]);
@@ -33000,7 +33452,7 @@ function routerParams(params) {
   });
   return out2;
 }
-function callArgs2(src, open) {
+function callArgs3(src, open) {
   const args2 = [];
   let depth = 0;
   let from = open + 1;
@@ -33089,7 +33541,7 @@ var goAdapter = {
         const call2 = /\s*\(/y;
         call2.lastIndex = use.at + name2.length;
         if (!call2.exec(use.ctx.src)) continue;
-        const args2 = callArgs2(use.ctx.src, call2.lastIndex - 1);
+        const args2 = callArgs3(use.ctx.src, call2.lastIndex - 1);
         for (const [param, pos] of params) {
           const arg = args2[pos] ?? "";
           const inline = arg.match(/^(\w+)\.Group\(\s*["`]([^"`]*)["`]\s*\)$/);
@@ -33475,7 +33927,7 @@ function attrListEnd(code, from) {
   }
   return code.length;
 }
-var isAbsolute11 = (t) => t.startsWith("/") || t.startsWith("~/");
+var isAbsolute12 = (t) => t.startsWith("/") || t.startsWith("~/");
 var dotnetAdapter = {
   id: "dotnet",
   frameworks: ["ASP.NET Core"],
@@ -33525,7 +33977,7 @@ var dotnetAdapter = {
         const own = m[2] ?? routesIn(start2, attrListEnd(code, start2))[0];
         const method = m[1].toUpperCase();
         const line2 = lineAt(src, idx);
-        if (own !== void 0 && isAbsolute11(own)) {
+        if (own !== void 0 && isAbsolute12(own)) {
           routes.push({ route: joinRoute(expandTokens(own.replace(/^~/, ""), cls.name)), file: path, line: line2, kind: "api", method });
           continue;
         }
@@ -33583,7 +34035,7 @@ function detectRoutes(files, stack, repo) {
 }
 
 // src/adapters/i18n.ts
-import { join as join38, basename as basename7, extname as extname5 } from "path";
+import { join as join39, basename as basename7, extname as extname5 } from "path";
 var LOCALE_RE = /^[a-z]{2,3}(?:(-[A-Za-z]{2,4})?(-[A-Za-z0-9]{2,8})*|(_[A-Z][a-z]{3})?(_(?:[A-Z]{2}|\d{3}))?)$/;
 var I18N_DIR_RE = /^(locales?|i18n|lang|langs|translations|messages)$/i;
 function countJsonLeaves(value) {
@@ -33616,7 +34068,7 @@ function localeOf(path) {
 }
 function keysIn(repo, f) {
   try {
-    const raw = cachedRead(join38(repo, f.path));
+    const raw = cachedRead(join39(repo, f.path));
     if (raw === null) return 0;
     if (f.ext === ".json") return countJsonLeaves(JSON.parse(raw));
     return raw.split(/\r?\n/).filter((l) => /^[\s-]*[\w.-]+\s*:/.test(l) || /^msgid/.test(l)).length;
@@ -34051,7 +34503,7 @@ function isInfraSurfaceConfig(repo, path) {
   const name2 = path.split("/").pop() ?? "";
   if (!INFRA_SURFACE_CONFIGS.includes(name2)) return false;
   if (name2 !== "template.yaml") return true;
-  return /AWSTemplateFormatVersion|AWS::Serverless/.test(cachedRead(join39(repo, path)) ?? "");
+  return /AWSTemplateFormatVersion|AWS::Serverless/.test(cachedRead(join40(repo, path)) ?? "");
 }
 function computeUnknowns(repo, stack, routes, hints, workspaces, files) {
   const u = [];
@@ -34117,7 +34569,7 @@ function computeUnknowns(repo, stack, routes, hints, workspaces, files) {
   if (opaque.length > 0) {
     const shown = opaque.slice(0, 5).join(", ") + (opaque.length > 5 ? ` and ${opaque.length - 5} more` : "");
     u.push(
-      `Compiled artifacts with no source in the repo were found (${shown}) \u2014 what they do is invisible to source analysis. When the rea MCP server is installed, the scaffold already inspected them (\`--rea\`, default auto): start from \`evidence/rea/INDEX.json\`, cite its \`rea:ev_\u2026\` ids, and dig further with rea's tools (\`open_binary\` / \`inspect_artifact\`, \`inspect_wasm_artifact\`, \`analyze_javascript_application\` for an ASAR), exporting into \`evidence/rea/\` \u2014 see \`references/rea-companion.md\`. No \`evidence/rea/INDEX.json\` means rea is not installed: propose installing it to the user (\`--install-rea\`, i.e. \`npm install --global rea-agents\`), re-scaffold after their go-ahead, and meanwhile record each artifact's role as an unknown rather than guessing it.`
+      `Compiled artifacts with no source in the repo were found (${shown}) \u2014 what they do is invisible to source analysis. When the rea MCP server is installed, the scaffold already inspected them (\`--rea\`, default auto): start from \`evidence/rea/INDEX.json\`, cite its \`rea:ev_\u2026\` ids, and dig further with rea's tools (\`open_binary\` / \`inspect_artifact\`, \`inspect_wasm_artifact\`, \`analyze_javascript_application\` for an ASAR), exporting into \`evidence/rea/\` \u2014 see \`references/rea-companion.md\`. No \`evidence/rea/INDEX.json\` means rea is not installed: propose installing it to the user (\`--install-rea\`, i.e. \`${REA_INSTALL_COMMAND.join(" ")}\`), run it only on their explicit yes, re-scaffold after the install, and meanwhile record each artifact's role as an unknown rather than guessing it.`
     );
   }
   return u;
@@ -34197,455 +34649,6 @@ function analyzeRepo(opts) {
     ...excludedDirCount ? { excludedDirCount } : {},
     evidence: buildEvidence(files, routes, envSources)
   };
-}
-
-// src/rea.ts
-import { spawn as spawn2 } from "child_process";
-import { createHash as createHash6 } from "crypto";
-import { accessSync as accessSync2, constants, mkdirSync as mkdirSync5, readFileSync as readFileSync26, rmSync as rmSync7, statSync as statSync16, writeFileSync as writeFileSync7 } from "fs";
-import { delimiter, isAbsolute as isAbsolute12, join as join40, resolve as resolve14 } from "path";
-var DEFAULT_TIMEOUT_MS3 = 18e4;
-var DEFAULT_MAX_ARTIFACTS = 25;
-var DEFAULT_BUDGET_MS = 20 * 6e4;
-var PROTOCOL_VERSION = "2025-06-18";
-var STATIC_TOOLS = /* @__PURE__ */ new Set([
-  "analyze_javascript_application",
-  "inspect_wasm_artifact",
-  "inspect_android_package",
-  "identify_flutter_build",
-  "inspect_managed_artifact",
-  "inspect_pe_resources",
-  "inspect_binary_layout",
-  "inspect_macho",
-  "inspect_go_binary",
-  "inspect_rust_binary",
-  "open_binary",
-  "inspect_artifact",
-  "binary_overview",
-  "close_binary",
-  "export_evidence_bundle"
-]);
-function locateRea(env = process.env) {
-  const executable = (p) => {
-    try {
-      if (!statSync16(p).isFile()) return false;
-      accessSync2(p, process.platform === "win32" ? constants.F_OK : constants.X_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  if (env.REA_BIN) {
-    const p = resolve14(env.REA_BIN);
-    return executable(p) ? p : null;
-  }
-  const names = process.platform === "win32" ? ["rea.cmd", "rea.exe", "rea"] : ["rea"];
-  for (const dir of (env.PATH ?? "").split(delimiter)) {
-    if (!dir || !isAbsolute12(dir)) continue;
-    for (const n of names) if (executable(join40(dir, n))) return join40(dir, n);
-  }
-  return null;
-}
-function assertReaAvailable(mode, artifacts, env = process.env) {
-  if (mode === "on" && artifacts.length > 0 && !locateRea(env)) {
-    throw new Error("--rea on: the rea executable was not found (set REA_BIN, or install it: `npx rea-agents setup`, Node 22+)");
-  }
-}
-var LineSplitter = class {
-  partial = [];
-  /** The complete lines `chunk` finishes, trimmed, blank ones dropped. */
-  push(chunk) {
-    const lines = [];
-    let start2 = 0;
-    for (let nl = chunk.indexOf("\n"); nl !== -1; nl = chunk.indexOf("\n", start2)) {
-      this.partial.push(chunk.slice(start2, nl));
-      const line2 = this.partial.join("").trim();
-      this.partial = [];
-      if (line2) lines.push(line2);
-      start2 = nl + 1;
-    }
-    if (start2 < chunk.length) this.partial.push(chunk.slice(start2));
-    return lines;
-  }
-};
-function spawnTarget(command, platform = process.platform) {
-  if (platform !== "win32" || !/\.(cmd|bat)$/i.test(command)) return { command, shell: false };
-  return { command: `"${command.replace(/"/g, "")}"`, shell: true };
-}
-var StdioClient = class {
-  constructor(child) {
-    this.child = child;
-    child.stdout?.setEncoding("utf8");
-    child.stdout?.on("data", (chunk) => this.onData(chunk));
-    child.stderr?.setEncoding("utf8");
-    child.stderr?.on("data", (chunk) => {
-      if (this.stderr.length < 4096) this.stderr += chunk;
-    });
-    const fail2 = (why) => {
-      this.exited = new Error(`${why}${this.stderr.trim() ? `: ${this.stderr.trim().slice(0, 400)}` : ""}`);
-      for (const p of this.pending.values()) {
-        clearTimeout(p.timer);
-        p.reject(this.exited);
-      }
-      this.pending.clear();
-    };
-    child.on("error", (e) => fail2(`rea could not start (${e.message})`));
-    child.on("exit", (code, signal) => fail2(`rea exited (${signal ?? code})`));
-    child.stdin?.on("error", () => {
-    });
-  }
-  child;
-  nextId = 1;
-  lines = new LineSplitter();
-  pending = /* @__PURE__ */ new Map();
-  stderr = "";
-  exited = null;
-  onData(chunk) {
-    for (const line2 of this.lines.push(chunk)) this.onMessage(line2);
-  }
-  onMessage(line2) {
-    let msg;
-    try {
-      msg = JSON.parse(line2);
-    } catch {
-      return;
-    }
-    if (typeof msg.method === "string") {
-      if (msg.id !== void 0) this.send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "not supported by reconstruct" } });
-      return;
-    }
-    const p = typeof msg.id === "number" ? this.pending.get(msg.id) : void 0;
-    if (!p) return;
-    this.pending.delete(msg.id);
-    clearTimeout(p.timer);
-    if (msg.error) p.reject(new Error(String(msg.error.message ?? "rea returned an error")));
-    else p.resolve(msg.result);
-  }
-  send(msg) {
-    this.child.stdin?.write(`${JSON.stringify(msg)}
-`);
-  }
-  request(method, params, timeoutMs) {
-    if (this.exited) return Promise.reject(this.exited);
-    const id = this.nextId++;
-    return new Promise((resolvePromise, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        this.notify("notifications/cancelled", { requestId: id, reason: "timeout" });
-        reject(new Error(`${method} timed out after ${Math.round(timeoutMs / 1e3)}s`));
-      }, timeoutMs);
-      this.pending.set(id, { resolve: resolvePromise, reject, timer });
-      this.send({ jsonrpc: "2.0", id, method, params });
-    });
-  }
-  notify(method, params) {
-    this.send({ jsonrpc: "2.0", method, ...params ? { params } : {} });
-  }
-  close() {
-    for (const p of this.pending.values()) clearTimeout(p.timer);
-    this.pending.clear();
-    this.child.stdin?.end();
-    this.child.kill();
-    this.child.stdout?.destroy();
-    this.child.stderr?.destroy();
-    this.child.unref();
-  }
-};
-function pathArg(tool) {
-  const props = Object.entries(tool.inputSchema?.properties ?? {}).filter(([, s]) => s?.type === void 0 || s.type === "string");
-  const required = new Set(tool.inputSchema?.required ?? []);
-  const named = (re) => props.find(([k]) => re.test(k) && required.has(k))?.[0] ?? props.find(([k]) => re.test(k))?.[0];
-  return named(/^(path|target|file|artifact|input)(_path)?$/i) ?? named(/path|target|file/i);
-}
-function callArgs3(tool, target) {
-  const arg = pathArg(tool);
-  if (!arg) return void 0;
-  const props = tool.inputSchema?.properties ?? {};
-  return { [arg]: target, ..."detail" in props ? { detail: "summary" } : {}, ..."provider_id" in props ? { provider_id: "auto" } : {} };
-}
-var SESSION = (tool) => ["open_binary", tool, "close_binary"];
-var OVERVIEW = SESSION("binary_overview");
-function probesFor(path) {
-  const lower = path.toLowerCase();
-  if (lower.endsWith(".asar")) return [["analyze_javascript_application"]];
-  if (lower.endsWith(".wasm")) return [["inspect_wasm_artifact"], ["inspect_binary_layout"]];
-  if (/\.(apk|aab|xapk)$/.test(lower)) return [["inspect_android_package"], ["identify_flutter_build"]];
-  if (/\.(dll|exe)$/.test(lower)) {
-    return [["inspect_managed_artifact"], ["inspect_binary_layout"], ["inspect_pe_resources"], ["inspect_go_binary"], ["inspect_rust_binary"], OVERVIEW];
-  }
-  if (/\.(so|dylib|node)$/.test(lower) || /\.so\.\d[\d.]*$/.test(lower) || !/\.[^/]+$/.test(lower)) {
-    return [["inspect_binary_layout"], SESSION("inspect_macho"), ["inspect_go_binary"], ["inspect_rust_binary"], OVERVIEW];
-  }
-  return [SESSION("inspect_artifact")];
-}
-function slug(path) {
-  return path.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "artifact";
-}
-function artifactSlugs(paths) {
-  const count2 = /* @__PURE__ */ new Map();
-  for (const p of new Set(paths)) count2.set(slug(p), (count2.get(slug(p)) ?? 0) + 1);
-  return new Map(
-    paths.map((p) => {
-      const base = slug(p);
-      return [p, (count2.get(base) ?? 0) > 1 ? `${base}-${createHash6("sha256").update(p).digest("hex").slice(0, 8)}` : base];
-    })
-  );
-}
-var EV_RE = /\bev_[0-9a-f]{64}\b/g;
-function errorText(result) {
-  const r = result;
-  const texts = (r?.content ?? []).map((c2) => typeof c2?.text === "string" ? c2.text : "");
-  const fromPayload = (v) => {
-    const e = v?.error;
-    if (!e) return void 0;
-    return typeof e === "string" ? e : String(e.message ?? "rea reported an error");
-  };
-  const clip2 = (s) => s.trim().slice(0, 400);
-  const structured = fromPayload(r?.structuredContent);
-  if (structured) return clip2(structured);
-  for (const t of texts) {
-    try {
-      const parsed2 = fromPayload(JSON.parse(t));
-      if (parsed2) return clip2(parsed2);
-    } catch {
-    }
-  }
-  return r?.isError ? clip2(texts.join(" ")) || "rea reported an error" : void 0;
-}
-async function runRea(repo, out2, artifacts, opts) {
-  const env = opts.env ?? process.env;
-  const dir = join40(out2, REA_EVIDENCE_DIR);
-  const previous = readPreviousIndex(dir);
-  if (opts.mode === "off" || artifacts.length === 0) {
-    forgetRemovedArtifacts(dir, previous, artifacts);
-    return { status: "unavailable", artifacts: [] };
-  }
-  assertReaAvailable(opts.mode, artifacts, env);
-  const bin = locateRea(env);
-  if (!bin) {
-    forgetRemovedArtifacts(dir, previous, artifacts);
-    return { status: "unavailable", artifacts: [] };
-  }
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS3;
-  const max = opts.maxArtifacts ?? DEFAULT_MAX_ARTIFACTS;
-  const deadline = Date.now() + (opts.budgetMs ?? DEFAULT_BUDGET_MS);
-  mkdirSync5(dir, { recursive: true });
-  const report = { status: "ran", bin, artifacts: [] };
-  let client;
-  try {
-    const target = spawnTarget(bin);
-    const child = spawn2(target.command, ["mcp"], { cwd: repo, env, stdio: ["pipe", "pipe", "pipe"], shell: target.shell });
-    const rpc = new StdioClient(child);
-    client = rpc;
-    await rpc.request("initialize", { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "reconstruct", version: "1" } }, timeoutMs);
-    rpc.notify("notifications/initialized");
-    const listed2 = await rpc.request("tools/list", {}, timeoutMs);
-    const tools = new Map((listed2.tools ?? []).filter((t) => STATIC_TOOLS.has(t.name)).map((t) => [t.name, t]));
-    const exportBundle = async (name2) => {
-      const exporter = tools.get("export_evidence_bundle");
-      const arg = exporter && pathArg(exporter);
-      if (!exporter || !arg) return void 0;
-      const rel2 = `${REA_EVIDENCE_DIR}/${name2}`;
-      const overwrite = "overwrite" in (exporter.inputSchema?.properties ?? {}) ? { overwrite: true } : {};
-      try {
-        const res = await rpc.request("tools/call", { name: exporter.name, arguments: { [arg]: join40(out2, rel2), ...overwrite } }, timeoutMs);
-        if (!errorText(res) && EV_RE.test(readFileSync26(join40(out2, rel2), "utf8"))) return rel2;
-      } catch {
-      } finally {
-        EV_RE.lastIndex = 0;
-      }
-      rmSync7(join40(out2, rel2), { force: true });
-      return void 0;
-    };
-    const slugs = artifactSlugs(artifacts);
-    for (const [i2, rel2] of artifacts.entries()) {
-      if (i2 >= max) {
-        report.artifacts.push({ path: rel2, status: "skipped", evidenceIds: [], error: `over the ${max}-artifact cap of one run` });
-        continue;
-      }
-      if (Date.now() >= deadline) {
-        report.artifacts.push({ path: rel2, status: "skipped", evidenceIds: [], error: "over the run's time budget" });
-        continue;
-      }
-      const abs = join40(repo, rel2);
-      const results = {};
-      const succeeded = [];
-      const problems = [];
-      const bundles = [];
-      for (const chain of probesFor(rel2)) {
-        if (!chain.every((n) => tools.has(n))) continue;
-        const [first, ...rest] = chain;
-        const args2 = callArgs3(tools.get(first), abs);
-        if (!args2) continue;
-        const label = chain.length > 1 ? chain[1] : first;
-        if (Date.now() >= deadline) {
-          problems.push(`${label}: skipped \u2014 over the run's time budget`);
-          continue;
-        }
-        const close = rest.length ? rest[rest.length - 1] : void 0;
-        try {
-          const head = await rpc.request("tools/call", { name: first, arguments: args2 }, timeoutMs);
-          const opened = errorText(head);
-          if (opened) throw new Error(opened);
-          if (rest.length === 0) {
-            results[first] = head;
-            succeeded.push(first);
-            continue;
-          }
-          const read2 = rest[0];
-          const readArgs = "detail" in (tools.get(read2)?.inputSchema?.properties ?? {}) ? { detail: "summary" } : {};
-          const res = await rpc.request("tools/call", { name: read2, arguments: readArgs }, timeoutMs);
-          const readError = errorText(res);
-          if (readError) throw new Error(readError);
-          results[label] = { open_binary: head, [read2]: res };
-          const saved = await exportBundle(`${slugs.get(rel2)}.${read2}.bundle.json`);
-          if (saved) bundles.push(saved);
-          succeeded.push(label);
-        } catch (e) {
-          if (/rea exited|could not start/.test(e.message)) throw e;
-          problems.push(`${label}: ${e.message}`);
-        } finally {
-          if (close) await rpc.request("tools/call", { name: close, arguments: {} }, timeoutMs).catch(() => void 0);
-        }
-      }
-      if (succeeded.length === 0) {
-        report.artifacts.push({
-          path: rel2,
-          status: "failed",
-          evidenceIds: [],
-          error: problems.join("; ") || "no static rea tool on this server inspects this kind of artifact"
-        });
-        continue;
-      }
-      const file = `${slugs.get(rel2)}.json`;
-      const body2 = JSON.stringify({ artifact: rel2, tools: succeeded, results }, null, 2);
-      writeFileSync7(join40(dir, file), `${body2}
-`);
-      report.artifacts.push({
-        path: rel2,
-        status: "inspected",
-        tool: succeeded.join(", "),
-        file: `${REA_EVIDENCE_DIR}/${file}`,
-        evidenceIds: [...new Set(body2.match(EV_RE) ?? [])].sort(),
-        ...bundles.length ? { bundles } : {},
-        // What did not apply (a Go probe on a C library) or needs a backend
-        // the user has not installed (the native overview without Ghidra).
-        ...problems.length ? { notes: problems } : {}
-      });
-    }
-    if (report.artifacts.some((a) => a.status === "inspected")) {
-      const saved = await exportBundle("session.bundle.json");
-      if (saved) report.bundle = saved;
-    }
-  } catch (e) {
-    report.status = "failed";
-    report.error = e.message;
-  } finally {
-    client?.close();
-  }
-  pruneStaleEvidence(dir, previous, report);
-  writeFileSync7(join40(dir, "INDEX.json"), `${JSON.stringify(report, null, 2)}
-`);
-  return report;
-}
-function indexedFiles(index) {
-  return [...index.artifacts.flatMap((a) => [...a.file ? [a.file] : [], ...a.bundles ?? []]), ...index.bundle ? [index.bundle] : []].filter(
-    (rel2) => rel2.startsWith(`${REA_EVIDENCE_DIR}/`) && !rel2.slice(REA_EVIDENCE_DIR.length + 1).includes("/")
-  );
-}
-function readPreviousIndex(dir) {
-  try {
-    const index = JSON.parse(readFileSync26(join40(dir, "INDEX.json"), "utf8"));
-    return Array.isArray(index?.artifacts) ? index : void 0;
-  } catch {
-    return void 0;
-  }
-}
-function pruneStaleEvidence(dir, previous, current) {
-  if (!previous) return;
-  const keep = new Set(indexedFiles(current));
-  for (const rel2 of indexedFiles(previous)) {
-    if (!keep.has(rel2)) rmSync7(join40(dir, rel2.slice(REA_EVIDENCE_DIR.length + 1)), { force: true });
-  }
-}
-function forgetRemovedArtifacts(dir, previous, artifacts) {
-  if (!previous) return;
-  const present = new Set(artifacts);
-  const gone = previous.artifacts.filter((a) => !present.has(a.path));
-  if (!gone.length) return;
-  const kept = { ...previous, artifacts: previous.artifacts.filter((a) => present.has(a.path)) };
-  if (!kept.artifacts.some((a) => a.status === "inspected")) delete kept.bundle;
-  pruneStaleEvidence(dir, previous, kept);
-  writeFileSync7(join40(dir, "INDEX.json"), `${JSON.stringify(kept, null, 2)}
-`);
-}
-function formatReaReport(r, total, mode = "auto") {
-  if (r.status === "unavailable") {
-    if (!total) return void 0;
-    if (mode === "off") return `  rea:      off (--rea off) \u2014 ${total} compiled artifact(s) left for the agent`;
-    return `  rea:      not installed \u2014 ${total} compiled artifact(s) the source walk cannot read. Install rea to inspect them: --install-rea (see references/rea-companion.md)`;
-  }
-  const n = (s) => r.artifacts.filter((a) => a.status === s).length;
-  if (r.status === "failed" && n("inspected") === 0) return `  rea:      failed \u2014 ${r.error ?? "unknown error"} (see ${REA_EVIDENCE_DIR}/INDEX.json)`;
-  const ids = r.artifacts.reduce((k, a) => k + a.evidenceIds.length, 0);
-  return `  rea:      inspected ${n("inspected")}/${total} compiled artifact(s) \xB7 ${ids} evidence id(s)${n("failed") ? ` \xB7 ${n("failed")} failed` : ""}${n("skipped") ? ` \xB7 ${n("skipped")} skipped` : ""} \u2192 ${REA_EVIDENCE_DIR}/INDEX.json`;
-}
-var REA_INSTALL_COMMAND = ["npm", "install", "--global", "rea-agents"];
-function reaSupportsNode(version) {
-  const [major = 0, minor = 0, patch = 0] = version.replace(/^v/, "").split(/[.-]/).map(Number);
-  const atLeast = (m, p) => minor > m || minor === m && patch >= p;
-  if (major === 22) return atLeast(23, 4);
-  if (major === 24) return atLeast(22, 1);
-  if (major === 26) return atLeast(12, 1);
-  return major > 26 && major % 2 === 0;
-}
-async function installRea(opts, deps) {
-  const { log } = deps;
-  const existing = locateRea(deps.env);
-  if (existing) {
-    log(`reconstruct --install-rea: rea is already installed (${existing}).`);
-    log("  Update it with `rea update`; check its engines with `rea doctor --json`.");
-    return 0;
-  }
-  const command = REA_INSTALL_COMMAND.join(" ");
-  log("reconstruct --install-rea: rea (https://github.com/morluto/rea) is not installed.");
-  log("  It inspects what source analysis cannot read: native libraries and executables, WebAssembly,");
-  log("  .NET, Android, Electron and JavaScript apps. Once it is installed, every scaffold of a repo that");
-  log("  ships compiled artifacts writes citable evidence into <out>/evidence/rea/ (--rea, default auto).");
-  log(`  This will run: ${command}   (MIT-licensed, from the npm registry)`);
-  if (!reaSupportsNode(deps.nodeVersion)) {
-    log(`  \u26A0 rea supports Node 22.23.4+, 24.22.1+ or 26.12.1+; this is Node ${deps.nodeVersion.replace(/^v/, "")} \u2014 it may refuse to run.`);
-  }
-  if (!opts.yes) {
-    if (!deps.interactive) {
-      log("  Nothing was run: confirm with the user, then re-run with --install-rea --yes (or run the command yourself).");
-      return 2;
-    }
-    if (!await deps.ask("Install rea now? [y/N] ")) {
-      log("  Nothing was run. The command above installs it whenever you want.");
-      return 2;
-    }
-  }
-  const [npm, ...npmArgs] = REA_INSTALL_COMMAND;
-  const status = deps.run(process.platform === "win32" ? `${npm}.cmd` : npm, npmArgs);
-  if (status !== 0) {
-    log(`  \u2717 \`${command}\` exited ${status}. Fix the npm error above (permissions: use a Node version manager or set npm's prefix), then retry.`);
-    return 1;
-  }
-  const installed = locateRea(deps.env);
-  if (!installed) {
-    log("  \u2717 npm succeeded but `rea` is not on PATH \u2014 add npm's global bin directory to PATH, or point REA_BIN at it.");
-    return 1;
-  }
-  log(`  \u2713 rea installed (${installed}). Scaffolds now inspect compiled artifacts automatically.`);
-  if (deps.interactive && !opts.yes && await deps.ask("Register rea with your AI agents too (`rea setup` shows its plan first)? [y/N] ")) {
-    deps.run(installed, ["setup"]);
-  } else {
-    log("  Optional: `rea setup` registers rea's MCP server and skill with your agents (it shows its plan first).");
-  }
-  log("  Optional engines, checked with `rea doctor --provider <id> --json`: Ghidra 12.1 + JDK 21 (GHIDRA_INSTALL_DIR),");
-  log("  Hopper (`rea setup --install-hopper`), IDA; WABT 1.0.42 for WebAssembly (REA_WABT_BIN_DIRECTORY).");
-  return 0;
 }
 
 // src/prd/render.ts
@@ -35466,7 +35469,50 @@ function rebuildDoc(inv, opts) {
 
 // src/prd/fidelity.ts
 import { readFileSync as readFileSync27, statSync as statSync17 } from "fs";
-import { join as join41 } from "path";
+import { basename as basename9, join as join41 } from "path";
+
+// src/redact.ts
+var TEMPLATE_SEGMENTS = /* @__PURE__ */ new Set(["example", "examples", "sample", "samples", "template", "templates", "tpl", "dist", "defaults", "default", "schema"]);
+function isSecretDotenv(baseName3) {
+  if (baseName3 !== ".env" && baseName3 !== ".envrc" && !baseName3.startsWith(".env.")) return false;
+  const segments = baseName3.toLowerCase().split(".").filter(Boolean);
+  return !segments.some((s) => TEMPLATE_SEGMENTS.has(s));
+}
+var ASSIGNMENT = /^(\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*=)(.*)$/;
+function closingQuote(s, quote, from) {
+  for (let i2 = from; i2 < s.length; i2++) {
+    if (s[i2] === "\\" && quote !== "'") {
+      i2++;
+      continue;
+    }
+    if (s[i2] === quote) return i2;
+  }
+  return -1;
+}
+function redactDotenv(text) {
+  const lines = text.split(/(\r?\n)/);
+  let openQuote = "";
+  for (let i2 = 0; i2 < lines.length; i2 += 2) {
+    const line2 = lines[i2];
+    if (openQuote) {
+      if (closingQuote(line2, openQuote, 0) !== -1) openQuote = "";
+      lines[i2] = "";
+      continue;
+    }
+    const trimmed = line2.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+    const m = line2.match(ASSIGNMENT);
+    if (!m) {
+      lines[i2] = "";
+      continue;
+    }
+    const value = m[2].trim();
+    const quote = value[0];
+    if ((quote === '"' || quote === "'" || quote === "`") && closingQuote(value, quote, 1) === -1) openQuote = quote;
+    lines[i2] = m[1];
+  }
+  return lines.join("");
+}
 
 // src/prd/markdown.ts
 import { posix as posix9 } from "path";
@@ -35577,6 +35623,7 @@ function embedSection(feature, opts) {
         continue;
       }
       body2 = readFileSync27(join41(opts.repo, rel2), "utf8");
+      if (isSecretDotenv(basename9(rel2))) body2 = redactDotenv(body2);
     } catch {
       continue;
     }
@@ -35919,7 +35966,7 @@ function render(inv, opts) {
 // src/output.ts
 import { createHash as createHash7 } from "crypto";
 import { constants as constants2, copyFileSync, existsSync as existsSync16, mkdirSync as mkdirSync6, readdirSync as readdirSync6, readFileSync as readFileSync28, rmdirSync, rmSync as rmSync8, statSync as statSync18, writeFileSync as writeFileSync8 } from "fs";
-import { dirname as dirname9, isAbsolute as isAbsolute13, join as join43, relative as relative11, sep as sep9 } from "path";
+import { basename as basename10, dirname as dirname9, isAbsolute as isAbsolute13, join as join43, relative as relative11, sep as sep9 } from "path";
 var GENERATED_MANIFEST = ".reconstruct-generated.json";
 function readGeneratedManifest(outDir) {
   try {
@@ -35950,7 +35997,8 @@ function writeOutput(result, opts) {
     if (!existsSync16(c2.from)) continue;
     ensureDir(dirname9(c2.to));
     try {
-      copyFileSync(c2.from, c2.to, constants2.COPYFILE_FICLONE);
+      if (isSecretDotenv(basename10(c2.from))) writeFileSync8(c2.to, redactDotenv(readFileSync28(c2.from, "utf8")), "utf8");
+      else copyFileSync(c2.from, c2.to, constants2.COPYFILE_FICLONE);
       const st = statSync18(c2.to);
       manifest.copies[toPosix(relative11(opts.out, c2.to))] = { size: st.size, mtimeMs: st.mtimeMs };
     } catch (e) {
@@ -38619,7 +38667,7 @@ import { isAbsolute as isAbsolute14, join as join53, relative as relative14, res
 
 // src/tree-lock.ts
 import { realpathSync as realpathSync8 } from "fs";
-import { basename as basename9, dirname as dirname10, join as join52, resolve as resolve16 } from "path";
+import { basename as basename11, dirname as dirname10, join as join52, resolve as resolve16 } from "path";
 var chains = /* @__PURE__ */ new Map();
 function withTreeLock(path, fn) {
   return withLock(canonical(path), fn);
@@ -38648,7 +38696,7 @@ function canonical(path) {
     } catch {
       const parent = dirname10(at);
       if (parent === at) return resolve16(path);
-      missing.push(basename9(at));
+      missing.push(basename11(at));
       at = parent;
     }
   }
@@ -38947,7 +38995,7 @@ async function handleScaffold(args2, repo, out2) {
   const reaMode = oneOf(args2.rea, ["auto", "on", "off"], "rea", "auto");
   const inv = analyze(opts);
   const opaque = opaqueArtifacts(inv.files);
-  const reaHint = 'Install rea (`npx rea-agents setup`) or call again with rea: "auto" or "off".';
+  const reaHint = `Propose installing rea to the user (\`${REA_INSTALL_COMMAND.join(" ")}\`, run only on their yes) or call again with rea: "auto" or "off".`;
   try {
     assertReaAvailable(reaMode, opaque);
   } catch (e) {
@@ -39650,7 +39698,7 @@ var DECLARED = new Set([...TOOLS2, ...WRITE_TOOLS].map((t) => t.name));
 
 // src/mcp/resources.ts
 import { existsSync as existsSync24, readdirSync as readdirSync9, readFileSync as readFileSync38, realpathSync as realpathSync10, statSync as statSync21 } from "fs";
-import { basename as basename10, dirname as dirname11, join as join54, resolve as resolve18, sep as sep12 } from "path";
+import { basename as basename12, dirname as dirname11, join as join54, resolve as resolve18, sep as sep12 } from "path";
 import { fileURLToPath as fileURLToPath4 } from "url";
 var SKILL_NAME = "reconstruct";
 var URI_SCHEME = "skill://";
@@ -39666,7 +39714,7 @@ function listResources(moduleDir) {
   const refDir = join54(root, "references");
   if (!existsSync24(refDir)) return out2;
   for (const rel2 of walkMarkdown(refDir, "references")) {
-    out2.push(describe(root, rel2, `${SKILL_NAME} reference: ${basename10(rel2, ".md")}`));
+    out2.push(describe(root, rel2, `${SKILL_NAME} reference: ${basename12(rel2, ".md")}`));
   }
   return out2;
 }
@@ -40175,8 +40223,9 @@ Options:
   --granularity <g>    coarse | fine (feature grouping) (default: coarse)
   --rea <mode>         auto | on | off \u2014 inspect compiled artifacts with the rea MCP server
                        when it is installed (REA_BIN or rea on PATH)  (default: auto)
-  --install-rea        Offer to install rea (npm install --global rea-agents): shows what will
-                       run, then asks; --yes confirms up front (after asking the user)
+  --install-rea        Offer to install rea (${REA_INSTALL_COMMAND.join(" ")}, a pinned
+                       release): shows what will run, then asks; --yes confirms up front
+                       (only after the user agreed)
   --scratch            Build from a plan.json (greenfield), not a repo
   --plan <path>        The plan.json driving --scratch   (required with --scratch)
   --tdd                Emit test-first build guidance into the PRDs/REBUILD

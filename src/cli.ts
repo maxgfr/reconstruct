@@ -6,7 +6,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { existsSync, readFileSync, statSync, realpathSync } from "node:fs";
 import { compareBehavior } from "./behavior.js";
 import { analyze, opaqueArtifacts } from "./analyze.js";
-import { assertReaAvailable, formatReaReport, installRea, type ReaMode, runRea, spawnTarget } from "./rea.js";
+import { assertReaAvailable, formatReaReport, installRea, REA_INSTALL_COMMAND, type ReaMode, runRea, spawnTarget } from "./rea.js";
 import { render } from "./prd/render.js";
 import { writeOutput, writeArtifactsIfAbsent, detectEnrichment, formatEnrichmentRefusal, formatCopyFailures, formatPruneReport } from "./output.js";
 import { bundleExisting } from "./postprocess.js";
@@ -45,8 +45,9 @@ Options:
   --granularity <g>    coarse | fine (feature grouping) (default: coarse)
   --rea <mode>         auto | on | off — inspect compiled artifacts with the rea MCP server
                        when it is installed (REA_BIN or rea on PATH)  (default: auto)
-  --install-rea        Offer to install rea (npm install --global rea-agents): shows what will
-                       run, then asks; --yes confirms up front (after asking the user)
+  --install-rea        Offer to install rea (${REA_INSTALL_COMMAND.join(" ")}, a pinned
+                       release): shows what will run, then asks; --yes confirms up front
+                       (only after the user agreed)
   --scratch            Build from a plan.json (greenfield), not a repo
   --plan <path>        The plan.json driving --scratch   (required with --scratch)
   --tdd                Emit test-first build guidance into the PRDs/REBUILD

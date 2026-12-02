@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { isSecretDotenv, redactDotenv } from "./redact.js";
 import type { Artifact, Options, RenderResult } from "./types.js";
 
 /** A mirror copy that could not be written (the destination path and the errno code). */
@@ -75,9 +76,12 @@ export function writeOutput(result: RenderResult, opts: Options): WriteReport {
     if (!existsSync(c.from)) continue;
     ensureDir(dirname(c.to));
     try {
+      // A live dotenv file is copied with its values dropped (key names kept):
+      // the tree is meant to be shared, its credentials are not.
+      if (isSecretDotenv(basename(c.from))) writeFileSync(c.to, redactDotenv(readFileSync(c.from, "utf8")), "utf8");
       // A copy-on-write clone where the filesystem offers one (APFS, btrfs,
       // XFS): no data is copied. Elsewhere Node falls back to a plain copy.
-      copyFileSync(c.from, c.to, constants.COPYFILE_FICLONE);
+      else copyFileSync(c.from, c.to, constants.COPYFILE_FICLONE);
       const st = statSync(c.to);
       manifest.copies[toPosix(relative(opts.out, c.to))] = { size: st.size, mtimeMs: st.mtimeMs };
     } catch (e) {

@@ -54,7 +54,7 @@ scaffold of a repo that ships compiled artifacts inspects them and writes citabl
 ```bash
 node scripts/analyze.mjs --install-rea   # shows what will run, then asks
 # or by hand:
-npm install --global rea-agents          # puts `rea` on PATH — all reconstruct needs
+npm install --global rea-agents@6.10.1   # puts `rea` on PATH — all reconstruct needs (pinned release)
 rea setup                                # optional: register rea's MCP server + skill with your agents
 rea doctor --json                        # check the install and its engines
 ```
@@ -106,7 +106,7 @@ fail-closed unknowns ledger instead of a confident guess. Details:
 
 What the source does not show (a vendored native library, a `.wasm` module, an Electron
 `.asar`, an APK), [rea](https://github.com/morluto/rea) can inspect. When the repo ships such
-artifacts and rea is installed (`npx rea-agents setup`), the scaffold drives rea's MCP server
+artifacts and rea is installed ([install](#recommended-install-rea-too)), the scaffold drives rea's MCP server
 itself, using static inspection tools only. It writes one inspection per artifact, rea's evidence
 bundle and an `INDEX.json` into `<out>/evidence/rea/`, so every `rea:ev_…` id is citable from
 the first enrichment pass. The gate checks those citations against the exported files.
@@ -482,9 +482,12 @@ pnpm run typecheck
 ## Security
 
 The analyzer only **reads** the target repo's filesystem and **copies** files into the
-output. Analysis never executes the analyzed project's code. When the repo ships compiled
+output; a live dotenv file (`.env`, `.env.local`, `.envrc`…) is copied with its values blanked
+and its key names kept, while templates such as `.env.example` stay verbatim. Analysis never
+executes the analyzed project's code. When the repo ships compiled
 artifacts and an `rea` executable is installed, the scaffold runs rea's static inspection tools
-on them; `--rea off` disables that. It installs rea only through `--install-rea`, which asks first. The separate
+on them; `--rea off` disables that. It installs rea only through `--install-rea`, which asks first and installs a pinned release
+(`rea-agents@6.10.1`), never a floating latest. The separate
 `--compare --run-tests` mode explicitly executes local fixture commands; read them
 and authorize execution first. It is not sandboxed. Review `scripts/` before
 running on untrusted repositories.

@@ -1,9 +1,9 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { callTool } from "../src/mcp/handlers.js";
-import { formatReaReport, type InstallReaDeps, installRea, REA_INSTALL_COMMAND, reaSupportsNode } from "../src/rea.js";
+import { formatReaReport, type InstallReaDeps, installRea, REA_INSTALL_COMMAND, REA_VERSION, reaSupportsNode } from "../src/rea.js";
 
 // Proposing rea: reconstruct says what rea is and exactly what will run, and
 // installs only on a yes — never on its own, never from the MCP server.
@@ -69,7 +69,7 @@ describe("installRea", () => {
   it("installs on yes, then offers rea setup", async () => {
     const t = deps({ answers: [true, true] });
     expect(await installRea({ yes: false }, t.d)).toBe(0);
-    expect(t.runs[0]).toEqual({ command: process.platform === "win32" ? "npm.cmd" : "npm", args: ["install", "--global", "rea-agents"] });
+    expect(t.runs[0]).toEqual({ command: process.platform === "win32" ? "npm.cmd" : "npm", args: ["install", "--global", `rea-agents@${REA_VERSION}`] });
     expect(t.runs[1]).toEqual({ command: join(binDir, "rea"), args: ["setup"] });
     expect(t.text()).toMatch(/✓ rea installed/);
     expect(t.text()).toMatch(/GHIDRA_INSTALL_DIR/);
@@ -142,9 +142,29 @@ describe("proposing it", () => {
       writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "app", version: "1.0.0" }));
       const res = JSON.parse((await callTool("reconstruct_scaffold", { repo, out: join(base, "tree") }, { allowWrite: true })).text);
       expect(res.rea.status).toBe("unavailable");
-      expect(res.rea.install).toMatch(/Propose installing it to the user: `npm install --global rea-agents`/);
+      expect(res.rea.install).toContain(`Propose installing it to the user: \`npm install --global rea-agents@${REA_VERSION}\``);
       const off = JSON.parse((await callTool("reconstruct_scaffold", { repo, out: join(base, "tree2"), rea: "off" }, { allowWrite: true })).text);
       expect(off.rea.install).toBeUndefined();
     });
+  });
+});
+
+describe("the rea install is pinned", () => {
+  const root = join(import.meta.dirname, "..");
+  const docs = ["README.md", "skills/reconstruct/SKILL.md", "skills/reconstruct/references/rea-companion.md"];
+
+  it("installs an exact version, never a floating latest", () => {
+    expect(REA_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(REA_INSTALL_COMMAND).toEqual(["npm", "install", "--global", `rea-agents@${REA_VERSION}`]);
+  });
+
+  it("every doc quotes the same pin, and none installs an unpinned rea", () => {
+    for (const doc of docs) {
+      const text = readFileSync(join(root, doc), "utf8");
+      expect(text, doc).toContain(`rea-agents@${REA_VERSION}`);
+      // `rea-agents` followed by anything but `@<exact version>` in an install command.
+      expect(text, doc).not.toMatch(/(?:npx|--global)\s+rea-agents(?!@\d+\.\d+\.\d+)/);
+      for (const m of text.matchAll(/rea-agents@(\S+?)[`\s)]/g)) expect(m[1], doc).toBe(REA_VERSION);
+    }
   });
 });

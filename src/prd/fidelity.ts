@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { isSecretDotenv, redactDotenv } from "../redact.js";
 import type { CopyOp, Feature, Options } from "../types.js";
 import { codeFence } from "./markdown.js";
 
@@ -60,6 +61,7 @@ function embedSection(feature: Feature, opts: Options): string {
         continue;
       }
       body = readFileSync(join(opts.repo, rel), "utf8");
+      if (isSecretDotenv(basename(rel))) body = redactDotenv(body);
     } catch {
       continue;
     }
