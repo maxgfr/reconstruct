@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [2.29.26](https://github.com/maxgfr/reconstruct/compare/v2.29.25...v2.29.26) (2026-12-04)
+
+
+### Bug Fixes
+
+* **skill:** redact recognized secret values in every copy, not only dotenv files ([ac10297](https://github.com/maxgfr/reconstruct/commit/ac1029795e2f03199ad2326fe9ba7a0e690b37ce))
+
 ## [2.29.25](https://github.com/maxgfr/reconstruct/compare/v2.29.24...v2.29.25) (2026-12-02)
 
 
