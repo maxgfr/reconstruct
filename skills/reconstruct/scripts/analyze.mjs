@@ -35513,6 +35513,278 @@ function redactDotenv(text) {
   }
   return lines.join("");
 }
+var REDACTED = "REDACTED";
+function redactText(baseName3, text) {
+  return isSecretDotenv(baseName3) ? redactDotenv(text) : redactSecrets(text, baseName3);
+}
+var PEM_BLOCK = /(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)([\s\S]*?)(-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)/g;
+var TOKEN_FORMATS = [
+  { re: /\b()((?:AKIA|ASIA)[A-Z0-9]{16})\b/g },
+  // AWS access key id
+  { re: /\b(gh[pousr]_)([A-Za-z0-9]{36,255})\b/g },
+  // GitHub
+  { re: /\b(github_pat_)([A-Za-z0-9_]{22,255})\b/g },
+  { re: /\b(glpat-)([A-Za-z0-9_-]{20,})/g },
+  // GitLab
+  { re: /\b(xox[abposr]-)([A-Za-z0-9-]{10,})/g },
+  // Slack
+  { re: /\b(xapp-)([A-Za-z0-9-]{10,})/g },
+  { re: /(https:\/\/hooks\.slack\.com\/services\/)([A-Za-z0-9_/]{20,})/g },
+  { re: /\b((?:sk|rk)_(?:live|test)_)([A-Za-z0-9]{16,})/g },
+  // Stripe secret / restricted keys
+  { re: /\b(whsec_)([A-Za-z0-9+/=]{20,})/g },
+  // Stripe webhook signing secret
+  { re: /\b()(AIza[0-9A-Za-z_-]{35})(?![\w-])/g },
+  // Google API key
+  { re: /\b(sk-ant-)([A-Za-z0-9_-]{20,})/g },
+  // Anthropic
+  { re: /\b(sk-(?:proj-|svcacct-|admin-)?)([A-Za-z0-9_-]{20,})/g, ok: (b) => /[A-Z]/.test(b) && /[a-z]/.test(b) && /\d/.test(b) },
+  // OpenAI
+  { re: /\b(npm_)([A-Za-z0-9]{36})\b/g },
+  // npm
+  { re: /\b(SG\.)([A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})/g },
+  // SendGrid
+  { re: /\b(hf_)([A-Za-z0-9]{30,})\b/g, ok: (b) => /[A-Z]/.test(b) && /[a-z]/.test(b) },
+  // Hugging Face
+  { re: /\b(shp(?:at|ca|pa|ss)_)([a-fA-F0-9]{32})\b/g },
+  // Shopify
+  { re: /\b(do[por]_v1_)([a-f0-9]{64})\b/g },
+  // DigitalOcean
+  { re: /\b(pypi-)(AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,})/g },
+  // PyPI
+  { re: /\b()(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})/g }
+  // JWT
+];
+var URL_CREDENTIALS = /\b([A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s:@/?#"'`<>]*:)([^\s/?#"'`<>]+)(@)(?=[\w[])/g;
+var AUTH_SCHEME = /\b(Bearer|Basic|Token)(\s+)([A-Za-z0-9+/_.~-]{16,}={0,2})(?![\w+/=.~-])/g;
+var NPMRC_AUTH = /(:_(?:authToken|auth|password)\s*=\s*)([^\s"'`#;]+)/g;
+var CONN_PASSWORD_AFTER_SEMI = /(;\s*(?:password|pwd)\s*=\s*)([^;"'`\r\n]*[^;"'`\s])/gi;
+var CONN_PASSWORD_LEADING = /(["'`]\s*(?:password|pwd)\s*=\s*)([^;"'`\r\n]*[^;"'`\s])(?=\s*;)/gi;
+var QUOTED_ASSIGNMENT = /(?<![\w.$-])(["'`]?)([A-Za-z_][\w.-]*)\1(\s*(?::=|=>|:|=)(?!=)\s*)(["'`])((?:\\.|(?!\4)[^\\\r\n])*)\4/g;
+var BARE_ASSIGNMENT = /^(\s*(?:-\s+)?(?:(?:export|ENV|ARG|set|readonly|declare)\s+)?)(["']?)([A-Za-z_][\w.-]*)\2(\s*(?::=|[:=])\s*)(.*)$/;
+var XML_ELEMENT = /<([A-Za-z_][\w.:-]*)(\s[^<>]*)?>([^<\r\n]+)<\/\1>/g;
+var XML_KEY_VALUE = /\b((?:key|name)\s*=\s*")([^"]+)("\s+value\s*=\s*")([^"]*)(")/g;
+var SECRETISH = /pass|pwd|secret|token|key|credential|auth/i;
+var SECRET_HEADS = /* @__PURE__ */ new Set(["password", "passwd", "passphrase", "secret", "credential", "apikey", "secretkey", "privatekey", "accesskey"]);
+var PLURAL_HEADS = /* @__PURE__ */ new Set(["passwords", "secrets", "credentials", "tokens"]);
+var SECRET_SUFFIXES = ["password", "passwd", "secret", "apikey", "secretkey", "privatekey", "accesskey", "authtoken", "accesstoken", "apitoken"];
+var KEY_QUALIFIERS = /* @__PURE__ */ new Set([
+  "api",
+  "access",
+  "secret",
+  "private",
+  "signing",
+  "sign",
+  "encryption",
+  "encrypt",
+  "master",
+  "client",
+  "app",
+  "auth",
+  "license",
+  "licence",
+  "service",
+  "account",
+  "consumer",
+  "subscription",
+  "jwt",
+  "hmac",
+  "webhook",
+  "storage",
+  "shared",
+  "session",
+  "admin",
+  "tls",
+  "ssl",
+  "sas",
+  "ssh",
+  "deploy"
+]);
+var TOKEN_QUALIFIERS = /* @__PURE__ */ new Set([
+  "access",
+  "refresh",
+  "auth",
+  "api",
+  "bearer",
+  "id",
+  "session",
+  "csrf",
+  "xsrf",
+  "oauth",
+  "personal",
+  "bot",
+  "app",
+  "client",
+  "service",
+  "secret",
+  "security",
+  "verification",
+  "verify",
+  "reset",
+  "invite",
+  "webhook",
+  "deploy",
+  "registry",
+  "npm",
+  "github",
+  "gh",
+  "gitlab",
+  "slack",
+  "discord",
+  "telegram",
+  "sentry",
+  "vercel",
+  "netlify",
+  "cloudflare",
+  "heroku",
+  "mapbox",
+  "twilio",
+  "stripe",
+  "hf",
+  "pat",
+  "master",
+  "admin",
+  "private",
+  "user",
+  "sas",
+  "push",
+  "fcm"
+]);
+var NEUTRAL_TAILS = /* @__PURE__ */ new Set([
+  "value",
+  "base",
+  "b",
+  "hex",
+  "raw",
+  "pem",
+  "str",
+  "string",
+  "plain",
+  "plaintext",
+  "prod",
+  "production",
+  "dev",
+  "development",
+  "stage",
+  "staging",
+  "test",
+  "testing",
+  "local",
+  "live",
+  "sandbox",
+  "default",
+  "old",
+  "new",
+  "primary",
+  "secondary",
+  "current",
+  "previous"
+]);
+var REFERENCE_PREFIXES = /* @__PURE__ */ new Set(["existing", "external", "use", "from", "mount"]);
+function keyWords(key) {
+  return key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).map((w) => w.toLowerCase().replace(/\d+$/, "")).filter(Boolean);
+}
+function secretKeyStrength(key) {
+  const words = keyWords(key);
+  while (words.length > 1 && NEUTRAL_TAILS.has(words[words.length - 1])) words.pop();
+  const last = words[words.length - 1];
+  if (!last) return void 0;
+  const prev = words[words.length - 2];
+  if (prev && words.slice(0, -1).some((w) => REFERENCE_PREFIXES.has(w))) return void 0;
+  const envStyle = /^[A-Z][A-Z0-9_]*$/.test(key);
+  if (SECRET_HEADS.has(last)) return "strong";
+  if (last === "key") return prev && KEY_QUALIFIERS.has(prev) ? "strong" : void 0;
+  if (PLURAL_HEADS.has(last)) return "weak";
+  if (last === "token") return envStyle || prev && TOKEN_QUALIFIERS.has(prev) ? "strong" : "weak";
+  if (last === "pass" || last === "pwd") return envStyle ? "strong" : "weak";
+  if (SECRET_SUFFIXES.some((s) => last.endsWith(s))) return "strong";
+  if (last === "auth") return "weak";
+  return void 0;
+}
+function isPlaceholder(value) {
+  const v = value.trim();
+  if (v === "") return true;
+  if (/^(?:x+|\*+|\.+|-+|_+|#+|0+|•+)$/i.test(v)) return true;
+  if (/\$\{|\$\(|^\$\w|\{\{|\{%|#\{|%\(|^%[sd]$|<%|^<[^>]*>$|^\[[^\]]*\]$|^\{[^}]*\}$/.test(v)) return true;
+  if (/process\.env|import\.meta\.env|os\.environ|getenv|\bENV\[|\benv\(/i.test(v)) return true;
+  const l = v.toLowerCase();
+  if (/change[-_ ]?me|your|example|placeholder|dummy|sample|redacted|xxx|\*\*\*|replace|insert|todo|fixme|<.+>/.test(l)) return true;
+  return SECRET_HEADS.has(l) || PLURAL_HEADS.has(l) || l === "pass" || l === "token" || l === "secret_key" || l === "api_key";
+}
+function looksRandom(v) {
+  return v.length >= 16 && !/\s/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v) && !/^[A-Za-z]+(?:[-_.:/][A-Za-z0-9]+)*$/.test(v);
+}
+var normalizeName = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+function isSecretValue(value, key, strength) {
+  const v = value.trim();
+  if (v.length < 8 || isPlaceholder(v)) return false;
+  if (/^(?:true|false|yes|no|on|off|null|nil|none|undefined)$/i.test(v)) return false;
+  if (/^[-+]?\d[\d_.,]*$/.test(v)) return false;
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(v)) return false;
+  if (/^(?:\/|\.\.?\/|~\/|[A-Za-z]:\\)/.test(v) || /^[\w.-]*(?:\/[\w.-]+)+\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(v)) return false;
+  if (/\.(?:pem|key|crt|cer|der|p12|pfx|jks|keystore|json|ya?ml|txt|gpg|asc|pub)$/i.test(v)) return false;
+  if (/\s/.test(v) || /[\u0080-\uFFFF]/.test(v)) return false;
+  if (/^[A-Z][a-z]+$/.test(v) || /^:|:$/.test(v)) return false;
+  if (/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(v)) return false;
+  if (/^[A-Za-z_]+(?::[^|\s]*)?(?:\|[A-Za-z_]+(?::[^|\s]*)?)+$/.test(v)) return false;
+  if (/^[a-z]+\(\d+(?:,\s*\d+)?\)$/i.test(v)) return false;
+  if (normalizeName(v) === normalizeName(key)) return false;
+  return strength === "strong" || looksRandom(v);
+}
+function allowsBareValues(baseName3) {
+  const name2 = baseName3.toLowerCase();
+  if (name2.startsWith(".env") || name2 === "dockerfile" || name2.startsWith("dockerfile.") || name2.endsWith(".dockerfile")) return true;
+  if ([".npmrc", ".pypirc", ".yarnrc", ".pgpass", ".my.cnf"].includes(name2)) return true;
+  const dot = name2.lastIndexOf(".");
+  const ext = dot === -1 ? "" : name2.slice(dot);
+  return [".yml", ".yaml", ".ini", ".cfg", ".conf", ".cnf", ".properties", ".toml", ".env", ".sh", ".bash", ".zsh", ".tfvars", ".envrc"].includes(ext);
+}
+function redactKeyedValues(line2, bare) {
+  if (!SECRETISH.test(line2)) return line2;
+  let out2 = line2.replace(QUOTED_ASSIGNMENT, (whole, kq2, key2, sep14, q, value2) => {
+    const strength2 = secretKeyStrength(key2);
+    if (!strength2 || q === "`" && value2.includes("${") || !isSecretValue(value2, key2, strength2)) return whole;
+    return `${kq2}${key2}${kq2}${sep14}${q}${REDACTED}${q}`;
+  });
+  out2 = out2.replace(XML_ELEMENT, (whole, tag, attrs, value2) => {
+    const key2 = tag.slice(tag.lastIndexOf(":") + 1);
+    const strength2 = secretKeyStrength(key2);
+    return strength2 && isSecretValue(value2, key2, strength2) ? `<${tag}${attrs ?? ""}>${REDACTED}</${tag}>` : whole;
+  });
+  out2 = out2.replace(XML_KEY_VALUE, (whole, a, key2, b, value2, c2) => {
+    const strength2 = secretKeyStrength(key2);
+    return strength2 && isSecretValue(value2, key2, strength2) ? `${a}${key2}${b}${REDACTED}${c2}` : whole;
+  });
+  if (!bare) return out2;
+  const m = out2.match(BARE_ASSIGNMENT);
+  if (!m) return out2;
+  const [, lead, kq, key, sep13, rest] = m;
+  if (rest === "" || /^["'`!&*|>{[(@$%<]/.test(rest)) return out2;
+  const comment = rest.search(/\s+[#;]/);
+  const raw = comment === -1 ? rest : rest.slice(0, comment);
+  const value = raw.trimEnd();
+  const strength = secretKeyStrength(key);
+  if (!strength || !isSecretValue(value, key, strength)) return out2;
+  return `${lead}${kq}${key}${kq}${sep13}${REDACTED}${rest.slice(value.length)}`;
+}
+function redactSecrets(text, baseName3 = "") {
+  let out2 = text.replace(
+    PEM_BLOCK,
+    (whole, begin, body2, end) => /[A-Za-z0-9+/]{40,}/.test(body2) ? begin + body2.replace(/(?<!\\)[A-Za-z0-9+/=]{4,}/g, REDACTED) + end : whole
+  );
+  for (const { re, ok } of TOKEN_FORMATS) {
+    out2 = out2.replace(re, (whole, prefix, body2) => ok && !ok(body2) ? whole : prefix + REDACTED);
+  }
+  out2 = out2.replace(URL_CREDENTIALS, (whole, head, password, at) => isPlaceholder(password) ? whole : head + REDACTED + at).replace(
+    AUTH_SCHEME,
+    (whole, scheme, space, value) => isPlaceholder(value) || !/\d/.test(value) || !/[A-Za-z]/.test(value) ? whole : scheme + space + REDACTED
+  ).replace(NPMRC_AUTH, (whole, head, value) => isPlaceholder(value) ? whole : head + REDACTED).replace(CONN_PASSWORD_AFTER_SEMI, (whole, head, value) => isPlaceholder(value) ? whole : head + REDACTED).replace(CONN_PASSWORD_LEADING, (whole, head, value) => isPlaceholder(value) ? whole : head + REDACTED);
+  if (!SECRETISH.test(out2)) return out2;
+  const bare = allowsBareValues(baseName3);
+  const lines = out2.split(/(\r?\n)/);
+  for (let i2 = 0; i2 < lines.length; i2 += 2) lines[i2] = redactKeyedValues(lines[i2], bare);
+  return lines.join("");
+}
 
 // src/prd/markdown.ts
 import { posix as posix9 } from "path";
@@ -35622,8 +35894,7 @@ function embedSection(feature, opts) {
 `, "> _Too large to embed \u2014 see the file in the source repo._", "");
         continue;
       }
-      body2 = readFileSync27(join41(opts.repo, rel2), "utf8");
-      if (isSecretDotenv(basename9(rel2))) body2 = redactDotenv(body2);
+      body2 = redactText(basename9(rel2), readFileSync27(join41(opts.repo, rel2), "utf8"));
     } catch {
       continue;
     }
@@ -35997,7 +36268,8 @@ function writeOutput(result, opts) {
     if (!existsSync16(c2.from)) continue;
     ensureDir(dirname9(c2.to));
     try {
-      if (isSecretDotenv(basename10(c2.from))) writeFileSync8(c2.to, redactDotenv(readFileSync28(c2.from, "utf8")), "utf8");
+      const redacted = redactedCopy(c2.from);
+      if (redacted !== void 0) writeFileSync8(c2.to, redacted, "utf8");
       else copyFileSync(c2.from, c2.to, constants2.COPYFILE_FICLONE);
       const st = statSync18(c2.to);
       manifest.copies[toPosix(relative11(opts.out, c2.to))] = { size: st.size, mtimeMs: st.mtimeMs };
@@ -36046,6 +36318,23 @@ function writeOutput(result, opts) {
   }
   writeFileSync8(join43(opts.out, GENERATED_MANIFEST), JSON.stringify(manifest) + "\n");
   return { copyFailures, pruned, keptEdited };
+}
+var MAX_REDACT_BYTES = 32 * 1024 * 1024;
+var SNIFF_BYTES2 = 8192;
+var utf82 = new TextDecoder("utf-8", { fatal: true });
+function redactedCopy(from) {
+  const name2 = basename10(from);
+  if (statSync18(from).size > MAX_REDACT_BYTES) return void 0;
+  const buf = readFileSync28(from);
+  if (buf.subarray(0, SNIFF_BYTES2).includes(0)) return void 0;
+  let text;
+  try {
+    text = utf82.decode(buf);
+  } catch {
+    return void 0;
+  }
+  const out2 = redactText(name2, text);
+  return out2 === text ? void 0 : out2;
 }
 function toPosix(rel2) {
   return rel2.split(sep9).join("/");
@@ -38663,7 +38952,7 @@ import { createInterface } from "readline";
 
 // src/mcp/handlers.ts
 import { existsSync as existsSync23, readFileSync as readFileSync37, realpathSync as realpathSync9, statSync as statSync20 } from "fs";
-import { isAbsolute as isAbsolute14, join as join53, relative as relative14, resolve as resolve17, sep as sep11 } from "path";
+import { basename as basename12, isAbsolute as isAbsolute14, join as join53, relative as relative14, resolve as resolve17, sep as sep11 } from "path";
 
 // src/tree-lock.ts
 import { realpathSync as realpathSync8 } from "fs";
@@ -39109,7 +39398,8 @@ function handleRead(args2, out2) {
   } catch {
     throw new ToolError(`no such file: ${raw}`);
   }
-  if (!within2(real, realOr(out2)) && !inRepoInventory(real, repo, out2)) {
+  const inTree = within2(real, realOr(out2));
+  if (!inTree && !inRepoInventory(real, repo, out2)) {
     throw new ToolError(
       `path is outside the reconstruction tree${repo ? " and is not, byte for byte, a file the tree's inventory lists from that repo" : ""}: ${raw}. Use your own file tool for anything else.`,
       repo ? {
@@ -39121,7 +39411,8 @@ function handleRead(args2, out2) {
   if (!st.isFile()) throw new ToolError(`not a file: ${raw}`);
   if (st.size > MAX_READ_BYTES)
     throw new ToolError(`file is too large to read (${st.size} bytes): ${raw}`, { kind: "narrow_request", hint: "Use your own file tool with a byte range." });
-  const lines = readFileSync37(real, "utf8").split("\n");
+  const text = readFileSync37(real, "utf8");
+  const lines = (inTree ? text : redactText(basename12(real), text)).split("\n");
   const total = lines.length;
   const start2 = Math.max(1, Math.floor(num2(args2.start_line) ?? 1));
   if (start2 > total)
@@ -39698,7 +39989,7 @@ var DECLARED = new Set([...TOOLS2, ...WRITE_TOOLS].map((t) => t.name));
 
 // src/mcp/resources.ts
 import { existsSync as existsSync24, readdirSync as readdirSync9, readFileSync as readFileSync38, realpathSync as realpathSync10, statSync as statSync21 } from "fs";
-import { basename as basename12, dirname as dirname11, join as join54, resolve as resolve18, sep as sep12 } from "path";
+import { basename as basename13, dirname as dirname11, join as join54, resolve as resolve18, sep as sep12 } from "path";
 import { fileURLToPath as fileURLToPath4 } from "url";
 var SKILL_NAME = "reconstruct";
 var URI_SCHEME = "skill://";
@@ -39714,7 +40005,7 @@ function listResources(moduleDir) {
   const refDir = join54(root, "references");
   if (!existsSync24(refDir)) return out2;
   for (const rel2 of walkMarkdown(refDir, "references")) {
-    out2.push(describe(root, rel2, `${SKILL_NAME} reference: ${basename12(rel2, ".md")}`));
+    out2.push(describe(root, rel2, `${SKILL_NAME} reference: ${basename13(rel2, ".md")}`));
   }
   return out2;
 }

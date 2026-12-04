@@ -483,7 +483,14 @@ pnpm run typecheck
 
 The analyzer only **reads** the target repo's filesystem and **copies** files into the
 output; a live dotenv file (`.env`, `.env.local`, `.envrc`…) is copied with its values blanked
-and its key names kept, while templates such as `.env.example` stay verbatim. Analysis never
+and its key names kept. Every other text copy (config in `data/`, the `source/` mirror, source
+embedded in PRDs, and original files served by `reconstruct_read`) has its recognized secret
+values replaced with `REDACTED`: private-key bodies, known token formats (AWS, GitHub, GitLab,
+Slack, Stripe, Google, OpenAI, Anthropic, npm, SendGrid, JWT…), URL passwords and string values
+of secret-named keys (`password`, `client_secret`, `api_key`, `access_token`…). Key names,
+structure and line numbers are kept. Placeholders and env references (`${FOO}`, `<your-key>`,
+`changeme`) stay as written, so a template such as `.env.example` keeps its documented values.
+Analysis never
 executes the analyzed project's code. When the repo ships compiled
 artifacts and an `rea` executable is installed, the scaffold runs rea's static inspection tools
 on them; `--rea off` disables that. It installs rea only through `--install-rea`, which asks first and installs a pinned release

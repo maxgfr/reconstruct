@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { isSecretDotenv, redactDotenv } from "../redact.js";
+import { redactText } from "../redact.js";
 import type { CopyOp, Feature, Options } from "../types.js";
 import { codeFence } from "./markdown.js";
 
@@ -60,8 +60,8 @@ function embedSection(feature: Feature, opts: Options): string {
         parts.push(`#### \`${rel}\`\n`, "> _Too large to embed — see the file in the source repo._", "");
         continue;
       }
-      body = readFileSync(join(opts.repo, rel), "utf8");
-      if (isSecretDotenv(basename(rel))) body = redactDotenv(body);
+      // Secret values never reach a PRD: dotenv values and recognized secrets are blanked.
+      body = redactText(basename(rel), readFileSync(join(opts.repo, rel), "utf8"));
     } catch {
       continue;
     }

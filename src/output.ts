@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { isSecretDotenv, redactDotenv } from "./redact.js";
+import { redactText } from "./redact.js";
 import type { Artifact, Options, RenderResult } from "./types.js";
 
 /** A mirror copy that could not be written (the destination path and the errno code). */
@@ -76,11 +76,14 @@ export function writeOutput(result: RenderResult, opts: Options): WriteReport {
     if (!existsSync(c.from)) continue;
     ensureDir(dirname(c.to));
     try {
-      // A live dotenv file is copied with its values dropped (key names kept):
-      // the tree is meant to be shared, its credentials are not.
-      if (isSecretDotenv(basename(c.from))) writeFileSync(c.to, redactDotenv(readFileSync(c.from, "utf8")), "utf8");
-      // A copy-on-write clone where the filesystem offers one (APFS, btrfs,
-      // XFS): no data is copied. Elsewhere Node falls back to a plain copy.
+      // The tree is meant to be shared, its credentials are not: a live dotenv
+      // file loses its values (key names kept), any other text file its
+      // recognized secret values. A file with nothing to redact (and every
+      // binary) gets a copy-on-write clone where the filesystem offers one
+      // (APFS, btrfs, XFS): no data is copied. Elsewhere Node falls back to a
+      // plain copy.
+      const redacted = redactedCopy(c.from);
+      if (redacted !== undefined) writeFileSync(c.to, redacted, "utf8");
       else copyFileSync(c.from, c.to, constants.COPYFILE_FICLONE);
       const st = statSync(c.to);
       manifest.copies[toPosix(relative(opts.out, c.to))] = { size: st.size, mtimeMs: st.mtimeMs };
@@ -132,6 +135,29 @@ export function writeOutput(result: RenderResult, opts: Options): WriteReport {
   }
   writeFileSync(join(opts.out, GENERATED_MANIFEST), JSON.stringify(manifest) + "\n");
   return { copyFailures, pruned, keptEdited };
+}
+
+// Past this size a file is copied as is: reading it whole to scan it is not
+// worth it, and text that large is generated output or a data dump.
+const MAX_REDACT_BYTES = 32 * 1024 * 1024;
+const SNIFF_BYTES = 8192;
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+/** The redacted text of a file to copy, or undefined when it is copied byte for byte (binary, too large, or nothing to redact). */
+function redactedCopy(from: string): string | undefined {
+  const name = basename(from);
+  if (statSync(from).size > MAX_REDACT_BYTES) return undefined;
+  const buf = readFileSync(from);
+  // Binary (a NUL in the head, as the walk sniffs it) or not valid UTF-8: not text to scan.
+  if (buf.subarray(0, SNIFF_BYTES).includes(0)) return undefined;
+  let text: string;
+  try {
+    text = utf8.decode(buf);
+  } catch {
+    return undefined;
+  }
+  const out = redactText(name, text);
+  return out === text ? undefined : out;
 }
 
 function toPosix(rel: string): string {

@@ -31,6 +31,8 @@ beforeAll(async () => {
       "",
     ].join("\n"),
   );
+  // A hard-coded credential (assembled here: no secret-shaped literal in the repo).
+  writeFileSync(join(REPO, "src", "keys.js"), `// keys\nexport const GITHUB_TOKEN = "ghp_${"aB3dE5".repeat(6)}";\nexport const PORT = 3000;\n`);
   // Going through callTool proves the allowWrite gate lets a write tool through.
   await callTool("reconstruct_scaffold", { repo: REPO, out: TREE }, { allowWrite: true });
 }, 300_000);
@@ -136,6 +138,12 @@ describe("read", () => {
   it("reads the original source too, when the repo is named", async () => {
     const res = await ok("reconstruct_read", { out: TREE, repo: REPO, path: join(REPO, "src/server.js") });
     expect(String(res.content)).toContain("express");
+  });
+
+  it("serves an original file with its secret values redacted and its lines intact", async () => {
+    const res = await ok("reconstruct_read", { out: TREE, repo: REPO, path: join(REPO, "src/keys.js") });
+    expect(String(res.content)).toBe('// keys\nexport const GITHUB_TOKEN = "ghp_REDACTED";\nexport const PORT = 3000;\n');
+    expect(res.total_lines).toBe(4);
   });
 
   it("does not let a caller-chosen repo widen the readable roots", async () => {

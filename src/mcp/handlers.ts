@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { analyze, opaqueArtifacts } from "../analyze.js";
 import { runBrainstorm } from "../brainstorm.js";
 import { checkFindings, checkOutput } from "../check.js";
@@ -7,6 +7,7 @@ import { isReconstructOutput } from "../walk.js";
 import { detectEnrichment, formatCopyFailures, formatEnrichmentRefusal, formatPruneReport, writeOutput } from "../output.js";
 import { bundleExisting } from "../postprocess.js";
 import { render } from "../prd/render.js";
+import { redactText } from "../redact.js";
 import { assertReaAvailable, REA_INSTALL_COMMAND, type ReaReport, runRea } from "../rea.js";
 import { sha256Hex } from "../evidence.js";
 import { foldReview, runReview } from "../review.js";
@@ -522,7 +523,8 @@ function handleRead(args: Record<string, unknown>, out: string): unknown {
   } catch {
     throw new ToolError(`no such file: ${raw}`);
   }
-  if (!within(real, realOr(out)) && !inRepoInventory(real, repo, out)) {
+  const inTree = within(real, realOr(out));
+  if (!inTree && !inRepoInventory(real, repo, out)) {
     throw new ToolError(
       `path is outside the reconstruction tree${repo ? " and is not, byte for byte, a file the tree's inventory lists from that repo" : ""}: ${raw}. Use your own file tool for anything else.`,
       repo
@@ -537,7 +539,10 @@ function handleRead(args: Record<string, unknown>, out: string): unknown {
   if (st.size > MAX_READ_BYTES)
     throw new ToolError(`file is too large to read (${st.size} bytes): ${raw}`, { kind: "narrow_request", hint: "Use your own file tool with a byte range." });
 
-  const lines = readFileSync(real, "utf8").split("\n");
+  // A file of the original repo is served the way the tree's copies are:
+  // dotenv values and recognized secret values blanked, line numbers intact.
+  const text = readFileSync(real, "utf8");
+  const lines = (inTree ? text : redactText(basename(real), text)).split("\n");
   const total = lines.length;
   const start = Math.max(1, Math.floor(num(args.start_line) ?? 1));
   if (start > total)
