@@ -12,8 +12,8 @@ importers:
         specifier: ^2.6.6
         version: 2.6.6
       '@maxgfr/webindex':
-        specifier: https://codeload.github.com/maxgfr/webindex/tar.gz/43db19dfd4c4f0dd29f822dd9b089be2d058e627
-        version: webindex@https://codeload.github.com/maxgfr/webindex/tar.gz/43db19dfd4c4f0dd29f822dd9b089be2d058e627
+        specifier: https://codeload.github.com/maxgfr/webindex/tar.gz/d37d93986d1c2d00ccf27ae066e3aef1fb58dd4d
+        version: webindex@https://codeload.github.com/maxgfr/webindex/tar.gz/d37d93986d1c2d00ccf27ae066e3aef1fb58dd4d
       '@semantic-release/changelog':
         specifier: ^7.0.0
         version: 7.0.0(semantic-release@25.0.9(typescript@7.0.2))
@@ -2231,9 +2231,9 @@ packages:
   web-worker@1.5.0:
     resolution: {integrity: sha512-RiMReJrTAiA+mBjGONMnjVDP2u3p9R1vkcGz6gDIrOMT3oGuYwX2WRMYI9ipkphSuE5XKEhydbhNEJh4NY9mlw==}
 
-  webindex@https://codeload.github.com/maxgfr/webindex/tar.gz/43db19dfd4c4f0dd29f822dd9b089be2d058e627:
-    resolution: {tarball: https://codeload.github.com/maxgfr/webindex/tar.gz/43db19dfd4c4f0dd29f822dd9b089be2d058e627}
-    version: 1.42.2
+  webindex@https://codeload.github.com/maxgfr/webindex/tar.gz/d37d93986d1c2d00ccf27ae066e3aef1fb58dd4d:
+    resolution: {tarball: https://codeload.github.com/maxgfr/webindex/tar.gz/d37d93986d1c2d00ccf27ae066e3aef1fb58dd4d}
+    version: 1.42.3
     engines: {node: '>=18'}
     hasBin: true
 
@@ -4148,7 +4148,7 @@ snapshots:
 
   web-worker@1.5.0: {}
 
-  webindex@https://codeload.github.com/maxgfr/webindex/tar.gz/43db19dfd4c4f0dd29f822dd9b089be2d058e627: {}
+  webindex@https://codeload.github.com/maxgfr/webindex/tar.gz/d37d93986d1c2d00ccf27ae066e3aef1fb58dd4d: {}
 
   which-command@0.1.0: {}
 
