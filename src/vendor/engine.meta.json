@@ -1,10 +1,10 @@
 {
-  "tag": "v2.32.2",
-  "engineVersion": "2.32.2",
+  "tag": "v2.32.3",
+  "engineVersion": "2.32.3",
   "sha256": {
-    "codeindex-engine.mjs": "8c45227def87509ecec4d94fee36df9b57170c7ccf6b60820ec9a13f6e4b56f0",
-    "codeindex-engine.d.mts": "3b49ea7426808e58daed717ea8ea2b1e901d28272a2dc3e93520a9c2e1db24ee"
+    "codeindex-engine.mjs": "9f3549f4671779722947654b1b3cb5ad749708891fd3d8cc1f37c38a2c4a6595",
+    "codeindex-engine.d.mts": "9c0a3abc5553eb9bb460b374f10ff830c5a47a34fcd9316a9863bab33b16ae09"
   },
-  "syncedAt": "2026-11-30T19:45:51.634Z",
-  "commit": "ccd62ca29451df350c376ed05d5368953a1b94b1"
+  "syncedAt": "2026-12-09T21:49:39.046Z",
+  "commit": "03a137e330d410ef5302b90fa9c17b8fc41c8273"
 }
