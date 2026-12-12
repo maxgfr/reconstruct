@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [2.29.30](https://github.com/maxgfr/reconstruct/compare/v2.29.29...v2.29.30) (2026-12-12)
+
+
+### Bug Fixes
+
+* **engine:** update shared engines and maintenance tool ([bda0f83](https://github.com/maxgfr/reconstruct/commit/bda0f83aafe7915cb9a55c8816e87ab1bfc6e229))
+
 ## [2.29.29](https://github.com/maxgfr/reconstruct/compare/v2.29.28...v2.29.29) (2026-12-09)
 
 
