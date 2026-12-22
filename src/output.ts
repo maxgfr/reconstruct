@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { redactText } from "./redact.js";
+import { shellArg } from "./shell.js";
 import type { Artifact, Options, RenderResult } from "./types.js";
 
 /** A mirror copy that could not be written (the destination path and the errno code). */
@@ -325,9 +326,9 @@ export function formatEnrichmentRefusal(outDir: string, witnesses: string[]): st
     shown.map((w) => `  - ${w}`).join("\n") +
     (rest > 0 ? `\n  - …and ${rest} more` : "") +
     `\n\nPick one:\n` +
-    `  - continue the existing tree:   --check / --review / --verify --out ${outDir}\n` +
-    `  - scaffold a scoped deep-dive:  --out ${outDir}-<scope>\n` +
-    `  - re-scaffold and diff by hand: --out ${outDir}.new\n` +
+    `  - continue the existing tree:   --check / --review / --verify --out ${shellArg(outDir)}\n` +
+    `  - scaffold a scoped deep-dive:  --out ${shellArg(outDir)}-<scope>\n` +
+    `  - re-scaffold and diff by hand: --out ${shellArg(`${outDir}.new`)}\n` +
     `  - overwrite it anyway:          --force  (the enrichment above is LOST)`
   );
 }

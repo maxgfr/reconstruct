@@ -36260,6 +36260,13 @@ function render(inv, opts) {
 import { createHash as createHash7 } from "crypto";
 import { constants as constants2, copyFileSync, existsSync as existsSync16, mkdirSync as mkdirSync6, readdirSync as readdirSync6, readFileSync as readFileSync28, rmdirSync, rmSync as rmSync8, statSync as statSync18, writeFileSync as writeFileSync8 } from "fs";
 import { basename as basename10, dirname as dirname9, isAbsolute as isAbsolute13, join as join43, relative as relative11, sep as sep9 } from "path";
+
+// src/shell.ts
+function shellArg(s) {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
+}
+
+// src/output.ts
 var GENERATED_MANIFEST = ".reconstruct-generated.json";
 function readGeneratedManifest(outDir) {
   try {
@@ -36459,9 +36466,9 @@ function formatEnrichmentRefusal(outDir, witnesses) {
   - \u2026and ${rest} more` : "") + `
 
 Pick one:
-  - continue the existing tree:   --check / --review / --verify --out ${outDir}
-  - scaffold a scoped deep-dive:  --out ${outDir}-<scope>
-  - re-scaffold and diff by hand: --out ${outDir}.new
+  - continue the existing tree:   --check / --review / --verify --out ${shellArg(outDir)}
+  - scaffold a scoped deep-dive:  --out ${shellArg(outDir)}-<scope>
+  - re-scaffold and diff by hand: --out ${shellArg(`${outDir}.new`)}
   - overwrite it anyway:          --force  (the enrichment above is LOST)`;
 }
 
@@ -38753,28 +38760,28 @@ var PHASE_SPECS = {
     title: "Draft",
     schema: DRAFT_SCHEMA,
     description: (n) => `Draft the ${n} feature PRD(s) of a reconstruction as a map-reduce (drafters return row proposals; the orchestrator is the single serial reducer)`,
-    applyHint: (engine, out2) => `merge the proposals into architecture/INTERFACES.md + architecture/DATA-MODEL.md and write each features/<slug>/PRD.md yourself (the serial REDUCE of references/orchestration.md), then gate: node ${engine} --check --out ${out2}`
+    applyHint: (engine, out2) => `merge the proposals into architecture/INTERFACES.md + architecture/DATA-MODEL.md and write each features/<slug>/PRD.md yourself (the serial REDUCE of references/orchestration.md), then gate: node ${shellArg(engine)} --check --out ${shellArg(out2)}`
   },
   "review-find": {
     role: "finder",
     title: "Find",
     schema: FINDINGS_SCHEMA,
     description: (n) => `Review the ${n} flagged feature PRD(s) of a reconstruction against the nine buildability checks (adversarial finder fan-out)`,
-    applyHint: (engine, out2) => `merge the findings into ${join51(out2, "findings.json")} ({ "findings": [...] }), then: node ${engine} --review --apply ${join51(out2, "findings.json")} --out ${out2} \u2014 then fan the surviving blockers out with --orchestrate --phase review-verify`
+    applyHint: (engine, out2) => `merge the findings into ${join51(out2, "findings.json")} ({ "findings": [...] }), then: node ${shellArg(engine)} --review --apply ${shellArg(join51(out2, "findings.json"))} --out ${shellArg(out2)} \u2014 then fan the surviving blockers out with --orchestrate --phase review-verify`
   },
   "review-verify": {
     role: "verifier",
     title: "Verify",
     schema: BLOCKER_VERDICT_SCHEMA,
     description: (n) => `Independently confirm or refute the ${n} open review blocker(s) of a reconstruction (adversarial verifier fan-out)`,
-    applyHint: (engine, out2) => `stamp each verdict/verifierNote onto its finding (match by id) in ${join51(out2, "findings.json")}, then re-run: node ${engine} --review --apply ${join51(out2, "findings.json")} --out ${out2} \u2014 a refuted blocker drops from the residual`
+    applyHint: (engine, out2) => `stamp each verdict/verifierNote onto its finding (match by id) in ${join51(out2, "findings.json")}, then re-run: node ${shellArg(engine)} --review --apply ${shellArg(join51(out2, "findings.json"))} --out ${shellArg(out2)} \u2014 a refuted blocker drops from the residual`
   },
   adjudicate: {
     role: "adjudicator",
     title: "Adjudicate",
     schema: ADJUDICATE_SCHEMA,
     description: (n) => `Adjudicate the ${n} requirement\u2194evidence pair(s) of a reconstruction's verification gate (fan-out, fail-closed fold)`,
-    applyHint: (engine, out2) => `fill the verdicts into ${join51(out2, "verdicts.json")}, then: node ${engine} --verify --apply ${join51(out2, "verdicts.json")} --out ${out2} && node ${engine} --check --semantic --out ${out2}`
+    applyHint: (engine, out2) => `fill the verdicts into ${join51(out2, "verdicts.json")}, then: node ${shellArg(engine)} --verify --apply ${shellArg(join51(out2, "verdicts.json"))} --out ${shellArg(out2)} && node ${shellArg(engine)} --check --semantic --out ${shellArg(out2)}`
   }
 };
 function phaseSpec(name2) {
@@ -38803,7 +38810,7 @@ function phaseWorkflowScript(ph, outAbs, engineAbs, batchSize) {
     ``,
     `// Constants for THIS reconstruction (injected at emit time; no Date.now/Math.random in this harness).`,
     `const OUT = ${JSON.stringify(outAbs)}`,
-    `const ENGINE = ${JSON.stringify(engineAbs)}`,
+    `const ENGINE = ${JSON.stringify(shellArg(engineAbs))}`,
     `const WORKLIST = ${JSON.stringify(ph.worklist)}`,
     `const AGENTS = OUT + '/orchestration/agents'`,
     `const BATCHES = ${JSON.stringify(toBatches(ph.groups, batchSize))}`,
@@ -38900,7 +38907,7 @@ ${footer}`
 }
 function runbookMd(phases, outAbs, engineAbs) {
   const status = phases.map((p) => `| ${p.name} | \`${p.worklist}\` | ${p.ready ? `ready (${p.items} item(s))` : "not ready"} | \`${p.prerequisite}\` |`).join("\n");
-  const engine = `node ${engineAbs}`;
+  const engine = `node ${shellArg(engineAbs)}`;
   const agents = join51(outAbs, "orchestration", "agents");
   return `# reconstruct \u2014 sequential RUNBOOK (eco / no-subagent fallback)
 
@@ -38919,17 +38926,17 @@ ${status}
 
 ## The loop (play every role yourself, one unit at a time)
 
-1. **Analyze** (if not done): \`${engine} --repo <repo> --out ${outAbs}\` \u2192 \`${join51(outAbs, "inventory.json")}\` (greenfield: \`--scratch --plan <plan.json>\`).
-2. **Enrich \u2014 the map-reduce, played solo**: for EVERY \`inventory.json\` feature, apply \`${join51(agents, "drafter.md")}\` yourself (draft the PRD + the interface/entity row proposals), then play the reducer \u2014 merge every proposal into \`architecture/INTERFACES.md\` / \`architecture/DATA-MODEL.md\` and write the feature PRDs. Gate: \`${engine} --check --out ${outAbs}\`.
-3. **Review \u2014 find**: \`${engine} --review --out ${outAbs}\` writes \`${join51(outAbs, "REVIEW.todo.json")}\` (flagging only what changed). For EVERY flagged unit, apply \`${join51(agents, "finder.md")}\` yourself; save the findings as \`${join51(outAbs, "findings.json")}\` (\`{ "findings": [...] }\`), then reduce: \`${engine} --review --apply ${join51(outAbs, "findings.json")} --out ${outAbs}\`.
-4. **Review \u2014 verify**: for EVERY open blocker in \`${join51(outAbs, "REVIEW.json")}\` (\`failures[]\`), apply \`${join51(agents, "verifier.md")}\` yourself (confirm/refute + note, stamped onto the matching finding in \`findings.json\` by \`id\`), then re-reduce: \`${engine} --review --apply ${join51(outAbs, "findings.json")} --out ${outAbs}\`. Loop 2\u21924 until \`REVIEW.json.ok\` (or \`staleRounds >= 2\` / round > 5).
-5. **Adjudicate the requirement gate**: \`${engine} --verify --out ${outAbs}\` writes \`${join51(outAbs, "VERIFY.todo.json")}\`. For EVERY pair, apply \`${join51(agents, "adjudicator.md")}\` yourself (verdict + confidence + note \u2192 \`${join51(outAbs, "verdicts.json")}\`), then fold: \`${engine} --verify --apply ${join51(outAbs, "verdicts.json")} --out ${outAbs}\`.
-6. **Gate**: \`${engine} --check --semantic --out ${outAbs}\` must exit 0 before presenting anything.
+1. **Analyze** (if not done): \`${engine} --repo <repo> --out ${shellArg(outAbs)}\` \u2192 \`${join51(outAbs, "inventory.json")}\` (greenfield: \`--scratch --plan <plan.json>\`).
+2. **Enrich \u2014 the map-reduce, played solo**: for EVERY \`inventory.json\` feature, apply \`${join51(agents, "drafter.md")}\` yourself (draft the PRD + the interface/entity row proposals), then play the reducer \u2014 merge every proposal into \`architecture/INTERFACES.md\` / \`architecture/DATA-MODEL.md\` and write the feature PRDs. Gate: \`${engine} --check --out ${shellArg(outAbs)}\`.
+3. **Review \u2014 find**: \`${engine} --review --out ${shellArg(outAbs)}\` writes \`${join51(outAbs, "REVIEW.todo.json")}\` (flagging only what changed). For EVERY flagged unit, apply \`${join51(agents, "finder.md")}\` yourself; save the findings as \`${join51(outAbs, "findings.json")}\` (\`{ "findings": [...] }\`), then reduce: \`${engine} --review --apply ${shellArg(join51(outAbs, "findings.json"))} --out ${shellArg(outAbs)}\`.
+4. **Review \u2014 verify**: for EVERY open blocker in \`${join51(outAbs, "REVIEW.json")}\` (\`failures[]\`), apply \`${join51(agents, "verifier.md")}\` yourself (confirm/refute + note, stamped onto the matching finding in \`findings.json\` by \`id\`), then re-reduce: \`${engine} --review --apply ${shellArg(join51(outAbs, "findings.json"))} --out ${shellArg(outAbs)}\`. Loop 2\u21924 until \`REVIEW.json.ok\` (or \`staleRounds >= 2\` / round > 5).
+5. **Adjudicate the requirement gate**: \`${engine} --verify --out ${shellArg(outAbs)}\` writes \`${join51(outAbs, "VERIFY.todo.json")}\`. For EVERY pair, apply \`${join51(agents, "adjudicator.md")}\` yourself (verdict + confidence + note \u2192 \`${join51(outAbs, "verdicts.json")}\`), then fold: \`${engine} --verify --apply ${shellArg(join51(outAbs, "verdicts.json"))} --out ${shellArg(outAbs)}\`.
+6. **Gate**: \`${engine} --check --semantic --out ${shellArg(outAbs)}\` must exit 0 before presenting anything.
 
 Never fanned out (orchestrator-only, always serial): the greenfield interview, \`--brainstorm\`
 (the divergent phase), every reduce/merge step, and the scratch build itself.
 
-With subagents available (any host), fan out instead: \`--orchestrate --out ${outAbs} --phase <p>\`, then
+With subagents available (any host), fan out instead: \`--orchestrate --out ${shellArg(outAbs)} --phase <p>\`, then
 dispatch the generated \`agents/*.md\` contracts with native subagents. Optional \u2014 Claude Code: launch
 the generated \`<p>.workflow.mjs\` with the Workflow tool for one-call parallel fan-out. You stay the sole
 writer either way.
@@ -39025,7 +39032,7 @@ function listPhases(outDir, engineAbs, batchOverride) {
       items: enrichIds.length,
       ids: enrichIds,
       groups: enrichGroups,
-      prerequisite: `node ${engineAbs} --repo <repo> --out ${out2}`
+      prerequisite: `node ${shellArg(engineAbs)} --repo <repo> --out ${shellArg(out2)}`
     }),
     shaped({
       name: "review-find",
@@ -39034,7 +39041,7 @@ function listPhases(outDir, engineAbs, batchOverride) {
       items: findIds.length,
       ids: findIds,
       groups: findIds.length ? [findIds] : [],
-      prerequisite: `node ${engineAbs} --review --out ${out2}`
+      prerequisite: `node ${shellArg(engineAbs)} --review --out ${shellArg(out2)}`
     }),
     shaped({
       name: "review-verify",
@@ -39043,7 +39050,7 @@ function listPhases(outDir, engineAbs, batchOverride) {
       items: blockerIds.length,
       ids: blockerIds,
       groups: blockerIds.length ? [blockerIds] : [],
-      prerequisite: `node ${engineAbs} --review --apply <findings.json> --out ${out2}`
+      prerequisite: `node ${shellArg(engineAbs)} --review --apply <findings.json> --out ${shellArg(out2)}`
     }),
     shaped({
       name: "adjudicate",
@@ -39052,7 +39059,7 @@ function listPhases(outDir, engineAbs, batchOverride) {
       items: adjIds.length,
       ids: adjIds,
       groups: adjIds.length ? [adjIds] : [],
-      prerequisite: `node ${engineAbs} --verify --out ${out2}`
+      prerequisite: `node ${shellArg(engineAbs)} --verify --out ${shellArg(out2)}`
     })
   ];
 }
@@ -41202,7 +41209,7 @@ ${result.cases.map((c2) => `${c2.id}: ${c2.status}${c2.reason ? ` \u2014 ${c2.re
         `reconstruct: ${kept} requirement\u2194evidence pair(s) \u2192 ${opts.out}/VERIFY.md & VERIFY.todo.json
 ` + // Never let a capped worklist read as full coverage.
         (capped ? `  \u26A0 coverage: ${kept} of ${total} requirement(s) \u2014 CAPPED; the other ${total - kept} go unadjudicated (raise with --max-verify ${total})
-` : "") + `  adjudicate each verdict, save as verdicts.json, then: node scripts/analyze.mjs --verify --apply verdicts.json --out ${opts.out}
+` : "") + `  adjudicate each verdict, save as verdicts.json, then: node scripts/analyze.mjs --verify --apply verdicts.json --out ${shellArg(opts.out)}
 `
       );
       return;
@@ -41222,7 +41229,7 @@ ${result.cases.map((c2) => `${c2.id}: ${c2.status}${c2.reason ? ` \u2014 ${c2.re
       const due = wl.units.filter((u) => u.needsReview).length;
       process.stderr.write(
         `reconstruct: review round ${wl.round} \u2014 ${due}/${wl.units.length} unit(s) to review \u2192 ${opts.out}/REVIEW.md & REVIEW.todo.json
-  review each flagged unit (+ verify each blocker), save findings.json, then: node scripts/analyze.mjs --review --apply findings.json --out ${opts.out}
+  review each flagged unit (+ verify each blocker), save findings.json, then: node scripts/analyze.mjs --review --apply findings.json --out ${shellArg(opts.out)}
 `
       );
       return;
@@ -41312,7 +41319,7 @@ ${result.cases.map((c2) => `${c2.id}: ${c2.status}${c2.reason ? ` \u2014 ${c2.re
     const r = runBrainstorm(opts.out);
     process.stderr.write(
       `reconstruct: ${r.created ? "wrote" : "kept existing"} ${r.relPath}${r.seeded ? " (seeded from the recovered surface)" : " (blank scaffold)"} \u2192 ${opts.out}
-  fill in the concepts + chosen direction, then gate it: node scripts/analyze.mjs --check --out ${opts.out}
+  fill in the concepts + chosen direction, then gate it: node scripts/analyze.mjs --check --out ${shellArg(opts.out)}
 `
     );
     return;

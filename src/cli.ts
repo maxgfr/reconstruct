@@ -21,6 +21,7 @@ import { runStdioServer } from "./mcp/stdio.js";
 import { startToolWorker, TOOL_WORKER_FLAG } from "./mcp/offload.js";
 import { startHttpServer } from "./mcp/http.js";
 import { VERSION } from "./types.js";
+import { shellArg } from "./shell.js";
 import type { Fidelity, Granularity, Level, Mode, Options, RenderResult } from "./types.js";
 
 const HELP = `reconstruct v${VERSION}
@@ -656,7 +657,7 @@ async function main(): Promise<void> {
           (capped
             ? `  ⚠ coverage: ${kept} of ${total} requirement(s) — CAPPED; the other ${total - kept} go unadjudicated (raise with --max-verify ${total})\n`
             : "") +
-          `  adjudicate each verdict, save as verdicts.json, then: node scripts/analyze.mjs --verify --apply verdicts.json --out ${opts.out}\n`,
+          `  adjudicate each verdict, save as verdicts.json, then: node scripts/analyze.mjs --verify --apply verdicts.json --out ${shellArg(opts.out)}\n`,
       );
       return;
     } catch (e) {
@@ -677,7 +678,7 @@ async function main(): Promise<void> {
       const due = wl.units.filter((u) => u.needsReview).length;
       process.stderr.write(
         `reconstruct: review round ${wl.round} — ${due}/${wl.units.length} unit(s) to review → ${opts.out}/REVIEW.md & REVIEW.todo.json\n` +
-          `  review each flagged unit (+ verify each blocker), save findings.json, then: node scripts/analyze.mjs --review --apply findings.json --out ${opts.out}\n`,
+          `  review each flagged unit (+ verify each blocker), save findings.json, then: node scripts/analyze.mjs --review --apply findings.json --out ${shellArg(opts.out)}\n`,
       );
       return;
     } catch (e) {
@@ -788,7 +789,7 @@ async function main(): Promise<void> {
     const r = runBrainstorm(opts.out);
     process.stderr.write(
       `reconstruct: ${r.created ? "wrote" : "kept existing"} ${r.relPath}${r.seeded ? " (seeded from the recovered surface)" : " (blank scaffold)"} → ${opts.out}\n` +
-        `  fill in the concepts + chosen direction, then gate it: node scripts/analyze.mjs --check --out ${opts.out}\n`,
+        `  fill in the concepts + chosen direction, then gate it: node scripts/analyze.mjs --check --out ${shellArg(opts.out)}\n`,
     );
     return;
   }

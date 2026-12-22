@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { agentContracts, phaseWorkflowScript, runbookMd } from "./orchestrate-templates.js";
 import { recomputeReviewGate } from "./review.js";
+import { shellArg } from "./shell.js";
 import type { Inventory, ReviewResult, ReviewWorklist } from "./types.js";
 
 // ---------------------------------------------------------------------------
@@ -184,7 +185,7 @@ export function listPhases(outDir: string, engineAbs: string, batchOverride?: nu
       items: enrichIds.length,
       ids: enrichIds,
       groups: enrichGroups,
-      prerequisite: `node ${engineAbs} --repo <repo> --out ${out}`,
+      prerequisite: `node ${shellArg(engineAbs)} --repo <repo> --out ${shellArg(out)}`,
     }),
     shaped({
       name: "review-find",
@@ -193,7 +194,7 @@ export function listPhases(outDir: string, engineAbs: string, batchOverride?: nu
       items: findIds.length,
       ids: findIds,
       groups: findIds.length ? [findIds] : [],
-      prerequisite: `node ${engineAbs} --review --out ${out}`,
+      prerequisite: `node ${shellArg(engineAbs)} --review --out ${shellArg(out)}`,
     }),
     shaped({
       name: "review-verify",
@@ -202,7 +203,7 @@ export function listPhases(outDir: string, engineAbs: string, batchOverride?: nu
       items: blockerIds.length,
       ids: blockerIds,
       groups: blockerIds.length ? [blockerIds] : [],
-      prerequisite: `node ${engineAbs} --review --apply <findings.json> --out ${out}`,
+      prerequisite: `node ${shellArg(engineAbs)} --review --apply <findings.json> --out ${shellArg(out)}`,
     }),
     shaped({
       name: "adjudicate",
@@ -211,7 +212,7 @@ export function listPhases(outDir: string, engineAbs: string, batchOverride?: nu
       items: adjIds.length,
       ids: adjIds,
       groups: adjIds.length ? [adjIds] : [],
-      prerequisite: `node ${engineAbs} --verify --out ${out}`,
+      prerequisite: `node ${shellArg(engineAbs)} --verify --out ${shellArg(out)}`,
     }),
   ];
 }

@@ -1,10 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { expressAdapter } from "../src/adapters/express.js";
 import { checkFindings, checkOutput } from "../src/check.js";
 import { detectCandidates } from "../src/detect/candidates.js";
+import { orchestrateRun } from "../src/orchestrate.js";
 import { mergeFeatures } from "../src/prd/bundle.js";
 import { applyFindings, foldReview, runReview } from "../src/review.js";
 import type { FileInfo } from "../src/types.js";
@@ -186,4 +188,20 @@ describe("scaffold facts", () => {
     });
     expect(detectCandidates(repo, infos, {} as never).designSystemCandidates).toEqual(["src/ui/tokens.js"]);
   });
+});
+
+it("a command printed for a path with a space or a quote runs as pasted", () => {
+  const out = join(mkdtempSync(join(tmpdir(), "rc-paste-")), "l'app réelle");
+  cpSync(tree(), out, { recursive: true });
+  const engine = join(process.cwd(), "scripts", "analyze.mjs");
+  orchestrateRun(out, engine, {});
+  const runbook = readFileSync(join(out, "orchestration", "RUNBOOK.md"), "utf8");
+  // The phase table and the numbered steps are written by different code: run both.
+  const commands = [...runbook.matchAll(/`(node [^`]+ --verify --out [^`]+)`/g)].map((m) => m[1] as string);
+  expect(commands).toHaveLength(2);
+  for (const command of commands) {
+    const run = spawnSync("sh", ["-c", command.replace(/^node/, `'${process.execPath}'`)], { encoding: "utf8" });
+    expect(run.status, command).toBe(0);
+    expect(run.stderr).toContain("2 requirement↔evidence pair(s)");
+  }
 });
