@@ -19,9 +19,9 @@ var ENGINE_VERSION, SCHEMA_VERSION, EXTRACTOR_VERSION, UNNAMED_RECEIVER;
 var init_types = __esm({
   "src/types.ts"() {
     "use strict";
-    ENGINE_VERSION = "2.32.5";
+    ENGINE_VERSION = "2.32.6";
     SCHEMA_VERSION = 5;
-    EXTRACTOR_VERSION = 24;
+    EXTRACTOR_VERSION = 29;
     UNNAMED_RECEIVER = "?";
   }
 });
@@ -2597,8 +2597,26 @@ function extractImports(ext, content) {
   } else if (ext === ".go") {
     const lines = content.split(/\r?\n/);
     let inBlock = false;
+    let inComment = false;
     for (const line2 of lines) {
-      const t = line2.trim();
+      let code = "";
+      for (let at = 0; ; ) {
+        if (inComment) {
+          const end = line2.indexOf("*/", at);
+          if (end < 0) break;
+          inComment = false;
+          at = end + 2;
+        }
+        const opener = /\/[/*]/g;
+        opener.lastIndex = at;
+        const open = opener.exec(line2);
+        code += `${line2.slice(at, open?.index)} `;
+        if (!open || open[0] === "//") break;
+        inComment = true;
+        at = open.index + 2;
+      }
+      const t = code.trim();
+      if (!inBlock && /^(?:func|type|var|const)\b/.test(t)) break;
       if (inBlock) {
         if (t === ")") {
           inBlock = false;
@@ -2826,7 +2844,7 @@ var init_imports = __esm({
     PHP_TYPE_DECL = /^[ \t]*(?:(?:abstract|final|readonly)[ \t]+)*(?:class|interface|trait|enum)[ \t]+[A-Za-z_]/m;
     PHP_USE = /^([ \t]*)use\s+([^;]*);/gm;
     PHP_USE_NAME = /^[A-Za-z_][\w\\]*$/;
-    PHP_INCLUDE = /\b(?:require|include)(?:_once)?\s*\(?\s*(?:(?<here>__DIR__|dirname\(\s*__FILE__\s*\))\s*\.\s*|(?<up>dirname\(\s*__DIR__\s*(?:,\s*(?<levels>\d+)\s*)?\))\s*\.\s*)?['"](?<path>[^'"]+)['"]/g;
+    PHP_INCLUDE = /(?=require|include)(?<=(?:^|[;{}()=,!@&|?:[.+]|=>|\*\/|\b(?:return|yield|from|throw|and|or|xor|else|do|echo|print|php))\s*)(?:require|include)(?:_once)?\s*\(?\s*(?:(?<here>__DIR__|dirname\(\s*__FILE__\s*\))\s*\.\s*|(?<up>dirname\(\s*__DIR__\s*(?:,\s*(?<levels>\d+)\s*)?\))\s*\.\s*)?['"](?<path>[^'"\r\n]+)['"]/gm;
   }
 });
 
@@ -8624,12 +8642,13 @@ function nameOf(node) {
 }
 function readName(node) {
   if (!node) return void 0;
+  if (node.type === "variable_name") return void 0;
   const kids = node.namedChildren;
   if (kids.length === 0) return IDENT_LEAF.test(node.type) ? node.text : void 0;
   if (node.type === "generic_name") return readName(kids[0]);
   if (node.type === "generic_type") return readName(node.childForFieldName("type") ?? kids[0]);
   if (isGoInstantiation(node)) return readName(node.childForFieldName("operand"));
-  if (node.type === "index_expression" && node.childForFieldName("operand")) return void 0;
+  if (INDEXED.test(node.type)) return void 0;
   const seg = node.childForFieldName("name") ?? node.childForFieldName("property") ?? node.childForFieldName("attribute") ?? node.childForFieldName("field") ?? // Callee wrappers that point at the real callee via a `function` field:
   // scala's generic_function (`foo[Int](x)`) and a curried/chained
   // call_expression callee (`curried(a)(b)`) — descend to the inner name
@@ -8650,6 +8669,7 @@ function readReceiver(node, onCallNode = false, typeCalls) {
   if (node.type === "navigation_expression") [obj, field] = [node.namedChildren[0], "object"];
   else if (node.type === "dot") [obj, field] = [node.childForFieldName("left"), "object"];
   else if (node.type === "scoped_call_expression") [obj, field] = [node.childForFieldName("scope"), "object"];
+  else if (node.type === "member_binding_expression") [obj, field] = [conditionOf(node), "condition"];
   else {
     for (const candidate of RECEIVER_FIELDS) {
       obj = node.childForFieldName(candidate);
@@ -8665,6 +8685,14 @@ function readReceiver(node, onCallNode = false, typeCalls) {
   if (obj.type === "super" || obj.type === "crate" && node.type === "scoped_identifier") return obj.type;
   if (obj.type === "self" && node.type === "scoped_identifier") return void 0;
   return receiverOf(obj, typeCalls);
+}
+function conditionOf(binding) {
+  for (let child = binding, n = binding.parent; n; child = n, n = n.parent) {
+    if (n.type !== "conditional_access_expression") continue;
+    const condition = n.childForFieldName("condition");
+    if (condition && condition.startIndex !== child.startIndex) return condition;
+  }
+  return null;
 }
 function receiverOf(start2, typeCalls) {
   let obj = start2;
@@ -8804,7 +8832,7 @@ var init_node = __esm({
     GENERIC = /^generic_(?:type|name)$/;
     NEW_NODE = /^(?:new_expression|object_creation_expression|instance_expression)$/;
     CAST = /^(?:as_expression|satisfies_expression|cast_expression|type_assertion|type_assertion_expression)$/;
-    INDEXED = /^(?:subscript(?:_expression)?|index_expression|indexing_expression|element_access_expression|element_reference|array_access|bracket_index_expression|slice_expression)$/;
+    INDEXED = /^(?:subscript(?:_expression)?|index_expression|indexing_expression|element_access_expression|element_reference|array_access|bracket_index_expression|slice_expression|element_binding_expression)$/;
     CALL_NODE = /^(?:call|call_expression|function_call|function_call_expression|method_invocation|invocation_expression|member_call_expression|scoped_call_expression|nullsafe_member_call_expression|method_call_expression)$/;
     TYPE_LIKE = /^[A-Z][\w$]*$/;
     SELF_NODE = /^(this|self)(?:_expression)?$/;
@@ -8912,6 +8940,12 @@ function firstIsBase(clause, self, node) {
 function underMainGuard(node) {
   for (let p = node.parent; p && p.type !== "module"; p = p.parent) {
     if (p.type === "if_statement" && MAIN_GUARD.test(p.childForFieldName("condition")?.text ?? "")) return true;
+  }
+  return false;
+}
+function underLoop(node) {
+  for (let p = node.parent; p && p.type !== "class_definition"; p = p.parent) {
+    if (p.type === "for_statement" || p.type === "while_statement") return true;
   }
   return false;
 }
@@ -9295,7 +9329,10 @@ var init_specs = __esm({
           "finally_clause",
           "with_statement",
           "match_statement",
-          "case_clause"
+          "case_clause",
+          // What a loop assigns is left out of the constants (see underLoop).
+          "for_statement",
+          "while_statement"
         ]),
         exported: byPyConvention,
         publicNames: pythonAll,
@@ -9333,7 +9370,7 @@ var init_specs = __esm({
           if (node.type !== "expression_statement") return [];
           const assign = node.namedChildren[0];
           if (!assign || assign.type !== "assignment") return [];
-          if (underMainGuard(node)) return [];
+          if (underMainGuard(node) || underLoop(node)) return [];
           const names = [];
           for (let a = assign; a?.type === "assignment"; a = a.childForFieldName("right")) {
             const left = a.childForFieldName("left");
@@ -9431,9 +9468,25 @@ var init_specs = __esm({
           // `class << self` — its methods are the enclosing class's own.
           "singleton_class",
           // The `{ … }` body of a class factory's block (see rubyFactoryKind).
-          "block_body"
+          "block_body",
+          // Conditional definitions: `if RUBY_VERSION < …`, `rescue LoadError`.
+          "if",
+          "unless",
+          "elsif",
+          "else",
+          "then",
+          "begin",
+          "rescue",
+          "ensure",
+          "case",
+          "when",
+          // `included do … end`, `class_methods do … end`: the block's methods are
+          // declared for the module that opens it.
+          "call",
+          "do_block"
         ]),
-        sectionScopes: /* @__PURE__ */ new Set(["singleton_class"]),
+        // A block opens its own section: a `private` above it does not reach in.
+        sectionScopes: /* @__PURE__ */ new Set(["singleton_class", "do_block"]),
         exported: always,
         kindFrom: { assignment: rubyFactoryKind },
         nameFrom: { assignment: (node) => node.childForFieldName("left")?.text },
@@ -9461,7 +9514,9 @@ var init_specs = __esm({
         relationsFrom: {
           class: (node, ctx) => {
             if (!ctx.self) return [];
-            const to = readTypeName(node.childForFieldName("superclass"));
+            const superclass = node.childForFieldName("superclass");
+            if (superclass?.namedChildren.some((c2) => c2.type === "call")) return [];
+            const to = readTypeName(superclass);
             return to ? [rel("extends", ctx.self, to, node)] : [];
           },
           // `include Runnable` mixes a module in — Ruby's only `implements`. It is a
@@ -9723,7 +9778,32 @@ var init_specs = __esm({
           const_declaration: "const",
           namespace_definition: "namespace"
         },
-        containers: /* @__PURE__ */ new Set(["declaration_list", "enum_declaration_list", "program"]),
+        containers: /* @__PURE__ */ new Set([
+          "declaration_list",
+          "enum_declaration_list",
+          "program",
+          // `namespace Foo { … }`, whose body is a compound_statement.
+          "namespace_definition",
+          // Conditional definitions: the `if (! function_exists('x')) { … }` every
+          // helpers file is made of, in both the brace and the colon form.
+          "compound_statement",
+          "colon_block",
+          "if_statement",
+          "else_if_clause",
+          "else_clause",
+          "try_statement",
+          "catch_clause",
+          "finally_clause",
+          "foreach_statement",
+          "for_statement",
+          "while_statement",
+          "do_statement",
+          "switch_statement",
+          "switch_block",
+          "case_statement",
+          "default_statement"
+        ]),
+        unscoped: /* @__PURE__ */ new Set(["namespace_definition"]),
         // PHP has real visibility keywords, so `always` was throwing away a fact the
         // source states outright — a `private function` read as part of the API.
         exported: byNotPrivate,
@@ -9789,7 +9869,10 @@ var init_specs = __esm({
           "enumerator_list",
           "linkage_specification",
           "preproc_ifdef",
-          "preproc_if"
+          "preproc_if",
+          "preproc_elif",
+          "preproc_elifdef",
+          "preproc_else"
         ]),
         exported: always,
         calls: { call_expression: "function" },
@@ -9839,9 +9922,17 @@ var init_specs = __esm({
           "enumerator_list",
           "template_declaration",
           "linkage_specification",
+          // `namespace { … }` has no name, so it is no declaration of its own.
+          "namespace_definition",
           "preproc_ifdef",
-          "preproc_if"
+          "preproc_if",
+          "preproc_elif",
+          "preproc_elifdef",
+          "preproc_else"
         ]),
+        // An unnamed namespace has internal linkage: a source file keeps it to
+        // itself, while a header's is part of every file that includes it.
+        internalScope: (node, ext) => node.type === "namespace_definition" && /^\.c/.test(ext) && !node.childForFieldName("name"),
         exported: always,
         calls: { call_expression: "function", new_expression: "constructor" },
         typeCalls: "plain",
@@ -9946,7 +10037,17 @@ var init_specs = __esm({
         // nothing else, so a config script of `export` lines came back empty.
         defs: { function_definition: "function", declaration_command: "const" },
         // if/compound bodies carry guarded definitions (`if …; then f() { … }; fi`).
-        containers: /* @__PURE__ */ new Set(["program", "if_statement", "compound_statement"]),
+        // A loop is left out: what it exports is its working variable.
+        containers: /* @__PURE__ */ new Set([
+          "program",
+          "if_statement",
+          "elif_clause",
+          "else_clause",
+          "case_statement",
+          "case_item",
+          "list",
+          "compound_statement"
+        ]),
         // Shell has no visibility — every function is callable from outside.
         exported: always,
         // Every invocation is a `command` whose `name` field is a command_name
@@ -10024,7 +10125,7 @@ var init_specs = __esm({
         // ordinary macro CALLS, so every declaration in the language arrives as the
         // same `call` node and only its callee name says what it declares.
         defs: {},
-        containers: /* @__PURE__ */ new Set(["source", "do_block", "call", "stab_clause"]),
+        containers: /* @__PURE__ */ new Set(["source", "do_block", "else_block", "call", "stab_clause"]),
         // `defp`/`defmacrop`/`defguardp` are the private forms; everything else is
         // public.
         exported: (header) => !/^\s*def(p|macrop|guardp)\b/.test(header),
@@ -10168,8 +10269,26 @@ var init_specs = __esm({
         lang: "lua",
         defs: { function_declaration: "function" },
         // variable_declaration wraps `local x = function()` assignment statements.
-        containers: /* @__PURE__ */ new Set(["chunk", "variable_declaration"]),
+        containers: /* @__PURE__ */ new Set([
+          "chunk",
+          "variable_declaration",
+          "block",
+          "if_statement",
+          "elseif_statement",
+          "else_statement",
+          "for_statement",
+          "while_statement",
+          "repeat_statement",
+          "do_statement"
+        ]),
         exported: byNotLocal,
+        // `local decode; do function decode() … end end` defines the local.
+        localNames: (node) => {
+          if (node.type !== "variable_declaration") return [];
+          const held = node.namedChildren.find((c2) => c2.type === "assignment_statement") ?? node;
+          const names = held.namedChildren.find((c2) => c2.type === "variable_list")?.namedChildren ?? [];
+          return names.filter((n) => n.type === "identifier").map((n) => n.text);
+        },
         // function_call's `name` is an identifier, a dot_index_expression
         // (table/field) or a method_index_expression (table/method) — the receiver
         // is the `table` field in both qualified forms.
@@ -10493,7 +10612,7 @@ function collectAll(root, spec, defNames, maxCalls) {
   const calls = [];
   const callSeen = /* @__PURE__ */ new Set();
   const addCall = (name2, node, receiver) => {
-    if (!name2 || name2 === "_" || !/^[A-Za-z_]\w*$/.test(name2)) return;
+    if (!name2 || name2 === "_" || name2 === "$" || !CALL_NAME.test(name2)) return;
     const line2 = node.startPosition.row + 1;
     const key = `${name2} ${line2} ${receiver ?? ""}`;
     if (callSeen.has(key)) return;
@@ -10651,7 +10770,8 @@ function extractAst(rel2, ext, content, opts = {}) {
       }
     };
     const visibilityOf = (node, header, name2, ctx) => {
-      if (ctx.inFunctionBody) return false;
+      if (ctx.inFunctionBody || ctx.internal) return false;
+      for (let l = ctx.locals?.up; l; l = l.up) if (l.names.has(name2)) return false;
       if (spec.privateMember?.(node) === true) return false;
       if (spec.publicMember?.(node) === true) return true;
       if (!ctx.sectionPublic) return false;
@@ -10664,7 +10784,9 @@ function extractAst(rel2, ext, content, opts = {}) {
     const walkChildren = (container, ctx) => {
       let sectionPublic = ctx.sectionPublic;
       const bareKind = spec.bareMembers?.[container.type];
+      if (spec.localNames && !spec.localNames(container).length) ctx = { ...ctx, locals: { names: /* @__PURE__ */ new Set(), up: ctx.locals } };
       for (const c2 of container.namedChildren) {
+        if (spec.localNames) for (const name2 of spec.localNames(c2)) ctx.locals.names.add(name2);
         if (spec.sectionVisibility) {
           const flip = spec.sectionVisibility(c2);
           if (flip !== void 0) {
@@ -10726,12 +10848,13 @@ function extractAst(rel2, ext, content, opts = {}) {
         forcePublic: PUBLIC_MEMBER_KINDS.has(kind),
         inFunctionBody: ctx.inFunctionBody || entersFunction,
         funcDepth: ctx.funcDepth + (entersFunction ? 1 : 0),
-        sectionPublic: true
+        sectionPublic: true,
+        internal: ctx.internal
       };
     };
     const walkBody = (node, ctx) => {
       const holder = spec.bodyFrom?.[node.type]?.(node);
-      if (holder) return walkBody(holder, ctx);
+      if (holder) return spec.containers.has(holder.type) ? walkChildren(holder, ctx) : walkBody(holder, ctx);
       let descended = false;
       for (const c2 of node.namedChildren) {
         if (!spec.containers.has(c2.type)) continue;
@@ -10900,7 +11023,7 @@ function extractAst(rel2, ext, content, opts = {}) {
             ...parent ? { parent } : {},
             signature: header,
             ...doc ? { doc } : {},
-            exported: visibilityOf(node, header, member.name, { ...ctx, exported: nowExported }),
+            exported: visibilityOf(node, header, member.name, { ...ctx, exported: nowExported, locals: member.table ? void 0 : ctx.locals }),
             lang
           });
         }
@@ -10950,16 +11073,17 @@ function extractAst(rel2, ext, content, opts = {}) {
               ...parentPath && parentPath !== parent ? { parentPath } : {},
               signature: header,
               ...doc ? { doc } : {},
-              exported: visibilityOf(node, header, each, { ...ctx, exported: nowExported }),
+              // `function M.x()` sets a field, whatever local is called `x`.
+              exported: visibilityOf(node, header, each, { ...ctx, exported: nowExported, locals: qualifier ? void 0 : ctx.locals }),
               lang
             });
           }
           collectRelations(node, name2);
-          walkBody(node, bodyCtx(name2, kind, parentPath, ctx, nowExported));
+          walkBody(node, spec.unscoped?.has(type) ? ctx : bodyCtx(name2, kind, parentPath, ctx, nowExported));
           return;
         }
       }
-      collectRelations(node, qualifier ?? ctx.parent);
+      collectRelations(node, qualifier ?? (FUNCTION_KINDS.has(ctx.ownerKind ?? "") ? void 0 : ctx.parent));
       if (spec.containers.has(type)) {
         const forcePublic = ctx.forcePublic || spec.publicMembersIn?.[type]?.(node) === true;
         const entersFunction = FUNCTION_VALUE_TYPES.has(type);
@@ -10970,7 +11094,8 @@ function extractAst(rel2, ext, content, opts = {}) {
           inFunctionBody: ctx.inFunctionBody || entersFunction,
           funcDepth: ctx.funcDepth + (entersFunction ? 1 : 0),
           ...qualifier ? { parent: qualifier, parentPath: qualifier, ownerKind: "type" } : {},
-          ...spec.sectionScopes?.has(type) ? { sectionPublic: true } : {}
+          ...spec.sectionScopes?.has(type) ? { sectionPublic: true } : {},
+          ...spec.internalScope?.(node, ext) ? { internal: true } : {}
         });
       }
     };
@@ -11021,7 +11146,7 @@ function extractAst(rel2, ext, content, opts = {}) {
     tree?.delete();
   }
 }
-var MAX_REF_IDENTS, DEFAULT_MAX_CALLS, MAX_IMPORTED_NAMES, MAX_SYMBOLS, MAX_RELATIONS, MAX_TERMS, MAX_LITERAL_LEN2, MAX_FUNC_DEPTH, MAX_WALK_DEPTH, NESTED_TYPE_KINDS, ANON_DEFAULT_FN, ANON_DEFAULT_CLASS, REF_IDENT_TYPE, REF_IDENT_TEXT, STRING_NODE, NUMBER_NODE, REGEX_NODE, STRING_PART, PROSE_PART, T_REF_IDENT, T_COMMENT, T_STRING, T_NUMBER, T_REGEX, typeFlags, NAME_SEARCH_SKIP;
+var MAX_REF_IDENTS, DEFAULT_MAX_CALLS, MAX_IMPORTED_NAMES, MAX_SYMBOLS, MAX_RELATIONS, MAX_TERMS, MAX_LITERAL_LEN2, MAX_FUNC_DEPTH, MAX_WALK_DEPTH, NESTED_TYPE_KINDS, ANON_DEFAULT_FN, ANON_DEFAULT_CLASS, CALL_NAME, REF_IDENT_TYPE, REF_IDENT_TEXT, STRING_NODE, NUMBER_NODE, REGEX_NODE, STRING_PART, PROSE_PART, T_REF_IDENT, T_COMMENT, T_STRING, T_NUMBER, T_REGEX, typeFlags, NAME_SEARCH_SKIP;
 var init_extract = __esm({
   "src/ast/extract.ts"() {
     "use strict";
@@ -11055,6 +11180,7 @@ var init_extract = __esm({
       "arrow_function"
     ]);
     ANON_DEFAULT_CLASS = /* @__PURE__ */ new Set(["class", "class_declaration", "abstract_class_declaration"]);
+    CALL_NAME = /^(?:#|r#)?[\p{ID_Start}_$][\p{ID_Continue}$:-]*[?!]?$/u;
     REF_IDENT_TYPE = /identifier|constant|(^|_)name$/;
     REF_IDENT_TEXT = /^[A-Za-z_]\w{4,}$/;
     STRING_NODE = /(^|_)string(_literal)?$/;
@@ -13639,7 +13765,7 @@ var init_resolve = __esm({
       ".html",
       ".htm"
     ];
-    JS_INDEX = ["index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs", "index.cjs"];
+    JS_INDEX = ["index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs", "index.cjs", "index.d.ts"];
     JS_TS2 = /* @__PURE__ */ new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
     SFC_HTML = /* @__PURE__ */ new Set([".vue", ".svelte", ".astro", ".html", ".htm"]);
     PY2 = /* @__PURE__ */ new Set([".py", ".pyi"]);
@@ -13904,7 +14030,7 @@ function typeDefs(scan2) {
   for (const f of scan2.files) {
     for (const s of f.symbols) {
       if (!TYPE_KINDS2.has(s.kind)) continue;
-      addDef(defs, s.name, { name: s.name, file: s.file, kind: s.kind, lang: s.lang, line: s.line });
+      addDef(defs, s.name, { name: s.name, file: s.file, kind: s.kind, lang: s.lang, line: s.line, parent: s.parent, signature: s.signature });
     }
   }
   return defs;
@@ -16359,6 +16485,7 @@ function createCallBinder(scan2, pairs, opts = {}) {
     if (only && !f.calls.some((c2) => only.has(c2.name) || f.importAliases?.some((a) => a.local === c2.name))) return void 0;
     const family = familyOf(f.lang);
     const shaped = !recall && SHAPED.has(family);
+    const bareIsFree = !recall && BARE_IS_FREE.has(family);
     const hiddenReach = PRIVATE_REACH[family];
     const ownAny = /* @__PURE__ */ new Map();
     const ownFree = /* @__PURE__ */ new Map();
@@ -16568,12 +16695,21 @@ function createCallBinder(scan2, pairs, opts = {}) {
         return inherited.length ? inherited : list.filter(inTrait);
       };
       if (shape === "outside") return null;
+      const rubyCore = family === "ruby" && !recall && RUBY_CORE.has(name2);
+      const plain2 = (n) => n.replace(/\W|_/g, "").toLowerCase();
+      const saysOwner = (d) => {
+        if (how.typed) return true;
+        if (d.parent === void 0 || shape === "bare") return false;
+        const owner = lastSegment(d.parent);
+        if (selfType !== void 0) return ancestorsOf(selfType).has(owner);
+        return plain2(owner) === plain2(typeHint ?? receiver ?? "");
+      };
       const bareRust = family === "rust" && shape === "bare";
       const scopeLine = receiver?.startsWith(INLINE_SUPER) ? Number(receiver.slice(INLINE_SUPER.length)) : void 0;
       const reachable = (d) => !(bareRust && d.kind === "enum-member" && !variantInScope(d)) && !(scopeLine !== void 0 && (d.file !== f.rel || modScope(d.line) !== scopeLine));
       let local;
       if (recall) local = ownAny.get(name2);
-      else if (shape === "bare") local = shaped ? ownFree.get(name2) : ownAny.get(name2);
+      else if (shape === "bare") local = bareIsFree ? ownFree.get(name2) : ownAny.get(name2);
       else if (shape === "self") {
         local = selfType !== void 0 ? memberOf(selfType, name2) : void 0;
         if (receiver === "super") {
@@ -16597,7 +16733,7 @@ function createCallBinder(scan2, pairs, opts = {}) {
       } else if (shape === "module") restrict = rustModules?.get(receiver) ?? aliases.modules.get(receiver);
       const viaPath = rustModules?.has(receiver) === true && shape === "module";
       if (only && !only.has(callee)) return null;
-      const pool = !shaped ? "any" : shape === "bare" || shape === "module" ? "free" : shape === "self" || family === "go" ? "member" : "member-first";
+      const pool = !shaped ? bareIsFree && shape === "bare" ? "free" : "any" : shape === "bare" || shape === "module" ? "free" : shape === "self" || family === "go" ? "member" : "member-first";
       const guessPool = pool === "member-first" ? "member" : pool;
       if (restrict !== void 0) {
         if (restrict === null) {
@@ -16615,7 +16751,7 @@ function createCallBinder(scan2, pairs, opts = {}) {
         }
       }
       const reached = corroborated(callee, pool);
-      const stated = prefer(family === "rust" ? reached.filter(reachable) : reached);
+      const stated = prefer(family === "rust" ? reached.filter(reachable) : rubyCore ? reached.filter(saysOwner) : reached);
       if (stated.length) {
         const chosen2 = pickCandidate(f.rel, stated);
         return chosen2 ? { hit: { def: chosen2, corroborated: true }, local: false } : null;
@@ -16623,7 +16759,7 @@ function createCallBinder(scan2, pairs, opts = {}) {
       const group = exportedGroup(callee, family, recall ? "any" : guessPool);
       if (!group) return null;
       const outside = defsOutside(group, f.rel);
-      const cands = family === "rust" ? outside.filter(reachable) : outside;
+      const cands = family === "rust" ? outside.filter(reachable) : rubyCore ? outside.filter(saysOwner) : outside;
       if (!cands.length) return null;
       let guesses = [...cands];
       if (recall) {
@@ -16648,7 +16784,7 @@ function createCallBinder(scan2, pairs, opts = {}) {
   };
   return { forFile };
 }
-var REFERENCE_KINDS3, STRICT, SHAPED, TYPE_CASE, TRAIT_KINDS, TYPE_KINDS3, CALLABLE_KINDS, CAPITAL_FUNCTIONS, lastSegment, PACKAGE_DIR, PRIVATE_REACH, NOT_CALLABLE, INLINE_SUPER, MAX_BASE_HOPS, PRELUDE_VARIANTS, SELF_NAMES, FUNCTION_KINDS2, MAX_HOPS, NO_ALIASES, isGoTest, declaredRe, aliasMemo, newTables;
+var REFERENCE_KINDS3, STRICT, SHAPED, BARE_IS_FREE, TYPE_CASE, TRAIT_KINDS, TYPE_KINDS3, CALLABLE_KINDS, CAPITAL_FUNCTIONS, lastSegment, PACKAGE_DIR, PRIVATE_REACH, NOT_CALLABLE, INLINE_SUPER, MAX_BASE_HOPS, PRELUDE_VARIANTS, RUBY_CORE, SELF_NAMES, FUNCTION_KINDS2, MAX_HOPS, NO_ALIASES, isGoTest, declaredRe, aliasMemo, newTables;
 var init_bind = __esm({
   "src/bind.ts"() {
     "use strict";
@@ -16664,6 +16800,7 @@ var init_bind = __esm({
     REFERENCE_KINDS3 = /* @__PURE__ */ new Set(["reexport", "reexport-all", "default"]);
     STRICT = /* @__PURE__ */ new Set(["js", "go"]);
     SHAPED = /* @__PURE__ */ new Set(["go", "python"]);
+    BARE_IS_FREE = /* @__PURE__ */ new Set([...SHAPED, "php"]);
     TYPE_CASE = /* @__PURE__ */ new Set(["js", "python", "java", "ruby", "rust", "kotlin", "scala", "php", "c", "swift", "dart"]);
     TRAIT_KINDS = /* @__PURE__ */ new Set(["trait", "interface", "protocol"]);
     TYPE_KINDS3 = /* @__PURE__ */ new Set(["class", "struct", "interface", "trait", "enum", "type", "union", "record", "object", "protocol", "module", "namespace", "contract", "library"]);
@@ -16676,6 +16813,9 @@ var init_bind = __esm({
     INLINE_SUPER = "super\0inline\0";
     MAX_BASE_HOPS = 8;
     PRELUDE_VARIANTS = /* @__PURE__ */ new Set(["Ok", "Err", "Some", "None"]);
+    RUBY_CORE = new Set(
+      "absolute_path? add? alive? all? allbits? any? anybits? ascii_compatible? ascii_only? autoclose? autoload? between? binmode? blockdev? capitalize! casecmp? casefold? chardev? chomp! chop! class_variable_defined? close_on_exec? closed? collect! compact! compare_by_identity? const_defined? coredump? cover? delete! delete? delete_prefix! delete_suffix! directory? disjoint? downcase! dst? dummy? empty? encode! end_with? eof? eql? equal? even? exclude_end? executable? executable_real? exist? exited? file? filter! finite? fixed_encoding? flatten! fnmatch? friday? frozen? gmt? grpowned? gsub! has_key? has_value? identical? include? infinite? instance_of? instance_variable_defined? integer? intersect? is_a? key? kind_of? lambda? locked? lstrip! map! match? member? merge! method_defined? monday? nan? negative? next! nil? nobits? none? nonzero? odd? one? overlap? owned? pending_interrupt? pipe? positive? private_method_defined? proper_subset? proper_superset? protected_method_defined? public_method_defined? readable? readable_real? real? reject! respond_to? reverse! rotate! rstrip! saturday? scrub! select! setgid? setuid? shuffle! signaled? singleton_class? size? slice! socket? sort! sort_by! squeeze! start_with? sticky? stop? stopped? strip! sub! subset? succ! success? sunday? superset? swapcase! symlink? thread_variable? thursday? tr! tr_s! transform_keys! transform_values! tty? tuesday? unicode_normalize! unicode_normalized? uniq! upcase! utc? valid_encoding? value? wednesday? world_readable? world_writable? writable? writable_real? zero?".split(" ")
+    );
     SELF_NAMES = /* @__PURE__ */ new Set(["self", "cls", "this", "Self"]);
     FUNCTION_KINDS2 = /* @__PURE__ */ new Set(["function", "method", "def", "constructor", "operator"]);
     MAX_HOPS = 3;
@@ -16706,6 +16846,15 @@ function sharedSegments(a, b) {
   const endB = i2 === b.length || b.charCodeAt(i2) === 47;
   return endA && endB ? n + 1 : n;
 }
+function wholeOfPartials(cands) {
+  const [first] = cands;
+  if (!first || first.lang !== "csharp") return void 0;
+  const one = cands.every(
+    (c2) => c2.kind === first.kind && c2.parent === first.parent && (c2.parent !== void 0 || dirOf(c2.file) === dirOf(first.file)) && /\bpartial\s+(?:class|struct|interface|record)\b/.test(c2.signature ?? "")
+  );
+  if (!one) return void 0;
+  return cands.reduce((a, b) => (b.file.length - a.file.length || byStr(b.file, a.file)) < 0 ? b : a);
+}
 function pickCandidate(callerRel, cands) {
   if (cands.length === 1) return cands[0];
   if (cands.length === 0) return void 0;
@@ -16722,7 +16871,8 @@ function pickCandidate(callerRel, cands) {
       tied = true;
     }
   }
-  return tied ? void 0 : best;
+  if (!tied) return best;
+  return wholeOfPartials(cands.filter((c2) => sharedSegments(callerRel, c2.file) === bestScore));
 }
 function addDef(table, name2, def) {
   let families = table.get(name2);
@@ -16792,6 +16942,7 @@ var init_calls = __esm({
     "use strict";
     init_bind();
     init_sort();
+    init_util();
     JS_FAMILY = /* @__PURE__ */ new Set(["typescript", "javascript", "vue", "svelte", "astro"]);
   }
 });
