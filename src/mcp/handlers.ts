@@ -7,7 +7,7 @@ import { isReconstructOutput } from "../walk.js";
 import { detectEnrichment, formatCopyFailures, formatEnrichmentRefusal, formatPruneReport, writeOutput } from "../output.js";
 import { bundleExisting } from "../postprocess.js";
 import { render } from "../prd/render.js";
-import { redactText } from "../redact.js";
+import { decodeText, redactMessage, redactText, redactValue } from "../redact.js";
 import { assertReaAvailable, REA_INSTALL_COMMAND, type ReaReport, runRea } from "../rea.js";
 import { sha256Hex } from "../evidence.js";
 import { foldReview, runReview } from "../review.js";
@@ -41,7 +41,7 @@ export interface Recovery {
 export class ToolError extends Error {
   readonly recovery: Recovery;
   constructor(message: string, recovery: { kind?: Recovery["kind"]; hint?: string } = {}) {
-    super(message);
+    super(redactMessage(message));
     this.recovery = {
       kind: recovery.kind ?? "fix_arguments",
       hint: recovery.hint ?? "Re-read the tool's input schema and correct the arguments before calling again.",
@@ -271,7 +271,7 @@ function dispatch(name: string, args: Record<string, unknown>, out: string, allo
 }
 
 function outcome(result: unknown): ToolOutcome {
-  return { text: JSON.stringify(result, null, 2) + "\n", artifact: artifactFor(result) };
+  return { text: JSON.stringify(redactValue(result), null, 2) + "\n", artifact: artifactFor(result) };
 }
 
 // Where an oversized result already exists on disk, so an over-cap refusal can
@@ -376,7 +376,7 @@ async function handleScaffold(args: Record<string, unknown>, repo: string, out: 
     });
   }
 
-  const opts = baseOptions(repo, out, args);
+  const opts: Options = { ...baseOptions(repo, out, args), force: bool(args.force) };
   const reaMode = oneOf(args.rea, ["auto", "on", "off"] as const, "rea", "auto");
   const inv = analyze(opts);
   // Same as the CLI: the compiled artifacts go to rea, when it is installed;
@@ -388,7 +388,15 @@ async function handleScaffold(args: Record<string, unknown>, repo: string, out: 
   } catch (e) {
     throw new ToolError((e as Error).message, { hint: reaHint });
   }
-  const written = writeOutput(render(inv, opts), opts);
+  let written: ReturnType<typeof writeOutput>;
+  try {
+    written = writeOutput(render(inv, opts), opts);
+  } catch (e) {
+    throw new ToolError((e as Error).message, {
+      kind: "confirm_overwrite",
+      hint: "Scaffold into a different `out`; pass force:true only after asking the user.",
+    });
+  }
   const copyWarning = [formatCopyFailures(written.copyFailures), formatPruneReport(written)].filter(Boolean).join("; ") || undefined;
   let rea: ReaReport;
   try {
@@ -539,10 +547,10 @@ function handleRead(args: Record<string, unknown>, out: string): unknown {
   if (st.size > MAX_READ_BYTES)
     throw new ToolError(`file is too large to read (${st.size} bytes): ${raw}`, { kind: "narrow_request", hint: "Use your own file tool with a byte range." });
 
-  // A file of the original repo is served the way the tree's copies are:
-  // dotenv values and recognized secret values blanked, line numbers intact.
-  const text = readFileSync(real, "utf8");
-  const lines = (inTree ? text : redactText(basename(real), text)).split("\n");
+  // A file is served the way the tree's copies are: dotenv values and recognized
+  // secret values blanked, line numbers intact.
+  const bytes = readFileSync(real);
+  const lines = redactText(basename(real), decodeText(bytes)?.text ?? bytes.toString("utf8")).split("\n");
   const total = lines.length;
   const start = Math.max(1, Math.floor(num(args.start_line) ?? 1));
   if (start > total)

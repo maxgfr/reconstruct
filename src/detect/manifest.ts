@@ -1,4 +1,5 @@
 import { cachedRead } from "../read-cache.js";
+import { redactMessage } from "../redact.js";
 
 // Shared manifest readers. JSON manifests get malformed-file warnings here; the
 // TOML/YAML/Gemfile readers stay regex-based and cannot cheaply distinguish a
@@ -18,7 +19,7 @@ export function readJsonManifest(absPath: string, relLabel: string, warnings?: s
   try {
     return JSON.parse(raw) as Record<string, unknown>;
   } catch (e) {
-    const reason = String((e as Error).message ?? e).split("\n")[0];
+    const reason = redactMessage(String((e as Error).message ?? e)).split("\n")[0];
     warnings?.push(`malformed ${relLabel}: ${reason} — falling back to empty defaults`);
     return null;
   }

@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CheckResult } from "./check.js";
 import { canonicalJson, loadExternalEvidence, NO_EXTERNAL_EVIDENCE, sha256Hex } from "./evidence.js";
 import { fencedLines, isSectionHeading } from "./prd/markdown.js";
+import { assertInTree, writeInTree } from "./tree-write.js";
 import type {
   ClaimEvidencePair,
   ConfidenceKind,
@@ -55,6 +56,24 @@ function overlap(query: string[], hay: Set<string>): number {
 // or Thai requirement was skipped as a trivial line and never verified.
 const UNSPACED_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Khmer}\p{Script=Lao}\p{Script=Myanmar}]{4,}/u;
 
+/**
+ * Whether a list item says too little to be judged (`- Login`): under two words,
+ * in any alphabet. `tokens` cannot count them, since it keeps ASCII only and
+ * drops common words: `Log a user in` or a Cyrillic requirement was never offered.
+ */
+function isTrivial(text: string): boolean {
+  return !UNSPACED_RE.test(text) && tokens(text).length < 2 && (text.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]+/gu) ?? []).length < 2;
+}
+
+/** The text of a requirement list item, or undefined for any other line, a callout or a placeholder. */
+function itemText(line: string): string | undefined {
+  const text = /^(?:[-*+]|\d+[.)])\s+(.*)$/
+    .exec(line)?.[1]
+    ?.replace(/^\[[ xX]\]\s*/, "")
+    .trim();
+  return !text || text.startsWith("🧠") || /fill this in/i.test(text) ? undefined : text;
+}
+
 // Pull the requirement list-items out of a feature PRD's Functional requirements
 // + Acceptance criteria sections. Scaffold callouts (`> 🧠 …` / "fill this in")
 // and trivial lines are skipped — those aren't real requirements.
@@ -68,22 +87,18 @@ function requirements(prd: string): string[] {
       continue;
     }
     if (!inSection) continue;
-    const m = /^(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
-    if (!m) continue;
-    const text = m[1]!.replace(/^\[[ xX]\]\s*/, "").trim();
-    if (!text || text.startsWith("🧠") || /fill this in/i.test(text)) continue;
-    if (tokens(text).length < 2 && !UNSPACED_RE.test(text)) continue;
-    out.push(text);
+    const text = itemText(line);
+    if (text !== undefined && !isTrivial(text)) out.push(text);
   }
   return out;
 }
 
 /**
- * Lines under the requirement headings that state something and are not list
- * items: a paragraph, or a table row. `requirements` does not see them, so
+ * Lines under the requirement headings that state something `requirements` does
+ * not keep: a paragraph, a table row, or a list item too short to judge. So
  * `--verify` never offers them and the gate cannot tell an invented one from a
- * real one. Headings, quotes, code, `_notes_`, an intro ending in ":" and the
- * continuation of a list item are not requirements of their own.
+ * real one. Headings, quotes, code, `_notes_`, an intro ending in ":", "None"
+ * and the continuation of a list item are not requirements of their own.
  */
 export function unverifiableLines(prd: string): string[] {
   const out: string[] = [];
@@ -106,6 +121,8 @@ export function unverifiableLines(prd: string): string[] {
     }
     if (/^(?:[-*+]|\d+[.)])\s/.test(line)) {
       inItem = true;
+      const text = itemText(line);
+      if (text !== undefined && isTrivial(text) && !text.endsWith(":") && !/^\W*(?:none|n\/a|not applicable)\W*$/i.test(text)) out.push(line);
       continue;
     }
     if (inItem || /^\s/.test(raw) || /^[#>]/.test(line) || /^_.*_$/.test(line) || line.endsWith(":")) continue;
@@ -290,8 +307,9 @@ export function runVerify(outDir: string, opts: { maxVerify?: number } = {}): Ve
       authority: null as EvidenceAuthority | null,
     })),
   };
-  writeFileSync(join(outDir, "VERIFY.todo.json"), JSON.stringify(todo, null, 2));
-  writeFileSync(join(outDir, "VERIFY.md"), renderWorklistMd(worklist, total, kept));
+  assertInTree(outDir, ["VERIFY.todo.json", "VERIFY.md"]);
+  writeInTree(outDir, "VERIFY.todo.json", JSON.stringify(todo, null, 2));
+  writeInTree(outDir, "VERIFY.md", renderWorklistMd(worklist, total, kept));
   return worklist;
 }
 
@@ -389,6 +407,7 @@ export function resolveEvidence(ref: string, inv: Inventory, external: ReadonlyS
 
   // Anything else is a file path, optionally with a `:line[-line]` locator.
   const loc = /:(\d+)(?:-(\d+))?$/.exec(ref);
+  if (loc && Number(loc[1]) === 0) return false; // lines are numbered from 1
   const path = ref.replace(/:\d+(-\d+)?$/, "");
   const invFile = (inv.files ?? []).find((f) => f.path === path);
   const inFeature = features.some((f) => (f.files ?? []).includes(path));
@@ -589,7 +608,8 @@ export function applyVerdicts(outDir: string, verdictsPath: string): VerifyResul
   }
   const result = reduceVerdicts(verdicts, readInventoryIfPresent(outDir), loadExternalEvidence(outDir));
   if (unknown.length) result.ignored = unknown;
-  writeFileSync(join(outDir, "VERIFY.json"), JSON.stringify({ ...result, verdicts }, null, 2));
+  assertInTree(outDir, ["VERIFY.json", OBLIGATIONS_FILE]);
+  writeInTree(outDir, "VERIFY.json", JSON.stringify({ ...result, verdicts }, null, 2));
   const ledger = writeObligations(outDir, verdicts, derived());
   result.obligations = { ledgerId: ledger.ledgerId, closureDigest: ledger.closureDigest, closed: ledger.closed, open: ledger.open, failed: ledger.failed };
   return result;
@@ -604,7 +624,7 @@ export function reduceVerdicts(verdicts: Verdict[], inv?: Inventory, external?: 
   // Inference is not proof: `supported` on agent authority alone counts as partial.
   const inferenceOnly = verdicts.filter((v) => v.verdict === "supported" && v.authority === "agent").map((v) => v.claimId);
   for (const v of verdicts) {
-    if (!v.verdict || counts[v.verdict] === undefined) continue;
+    if (!VALID.includes(v.verdict)) continue;
     counts[v.verdict === "supported" && v.authority === "agent" ? "partial" : v.verdict]++;
   }
   const confidence = { confirmed: 0, inferred: 0, gap: 0, unlabeled: 0 };
@@ -616,7 +636,7 @@ export function reduceVerdicts(verdicts: Verdict[], inv?: Inventory, external?: 
   const failures: VerifyResult["failures"] = [];
   const unadjudicated: string[] = [];
   for (const v of verdicts) {
-    if (!v.verdict) {
+    if (!VALID.includes(v.verdict)) {
       unadjudicated.push(v.claimId);
       continue;
     }
@@ -635,7 +655,7 @@ export function reduceVerdicts(verdicts: Verdict[], inv?: Inventory, external?: 
   return {
     ok: failures.length === 0,
     pairs: verdicts.length,
-    adjudicated: verdicts.filter((v) => !!v.verdict).length,
+    adjudicated: verdicts.length - unadjudicated.length,
     supported: counts.supported,
     partial: counts.partial,
     refuted: counts.refuted,
@@ -681,14 +701,20 @@ export function foldSemantic(outDir: string, check: CheckResult, opts: { allowUn
   }
   // Trustless on the ledger means trustless on its SHAPE too: a hand-edited
   // entry without a string claimId/evidenceRef cannot be re-resolved, and used
-  // to crash the fold. It is a hard error (not a skippable coverage gap), and
-  // only the well-formed rows are reduced.
+  // to crash the fold; one whose verdict is outside the vocabulary ("pending")
+  // used to count as judged. Both are hard errors (not a skippable coverage gap),
+  // and only the well-formed rows are reduced.
   const malformed = sem.verdicts.filter(
-    (v) => !v || typeof v !== "object" || typeof (v as Verdict).claimId !== "string" || typeof (v as Verdict).evidenceRef !== "string",
+    (v) =>
+      !v ||
+      typeof v !== "object" ||
+      typeof (v as Verdict).claimId !== "string" ||
+      typeof (v as Verdict).evidenceRef !== "string" ||
+      (v.verdict != null && !VALID.includes(v.verdict)),
   );
   if (malformed.length) {
     check.errors.push(
-      `--semantic: VERIFY.json carries ${malformed.length} malformed verdict entr${malformed.length === 1 ? "y" : "ies"} (each needs a string claimId and evidenceRef) — the ledger was edited by hand; regenerate it with \`--verify\` then \`--verify --apply <verdicts.json>\``,
+      `--semantic: VERIFY.json carries ${malformed.length} malformed verdict entr${malformed.length === 1 ? "y" : "ies"} (each needs a string claimId and evidenceRef, and a verdict that is null or one of ${VALID.join("|")}) — the ledger was edited by hand; regenerate it with \`--verify\` then \`--verify --apply <verdicts.json>\``,
     );
     sem.verdicts = sem.verdicts.filter((v) => !malformed.includes(v));
   }
@@ -734,7 +760,7 @@ export function foldSemantic(outDir: string, check: CheckResult, opts: { allowUn
   if (mute.length) {
     skip(
       `--semantic: ${mute.length} feature PRD(s) state requirements the gate cannot verify (${previewIds(mute.map((u) => u.slug))}) — ` +
-        `write each one as a \`-\` or \`1.\` list item under "Functional requirements" or "Acceptance criteria", then re-run --verify`,
+        `write each one as a \`-\` or \`1.\` list item of at least two words under "Functional requirements" or "Acceptance criteria", then re-run --verify`,
     );
   }
   const all: ClaimEvidencePair[] = capPairs(outDir, derived, Number.MAX_SAFE_INTEGER).worklist.pairs;
@@ -902,7 +928,7 @@ export function writeObligations(outDir: string, verdicts: Verdict[], derived?: 
     pairs = [];
   }
   const ledger = buildObligations(pairs, verdicts, readInventoryIfPresent(outDir), loadExternalEvidence(outDir));
-  writeFileSync(join(outDir, OBLIGATIONS_FILE), JSON.stringify(ledger, null, 2) + "\n");
+  writeInTree(outDir, OBLIGATIONS_FILE, JSON.stringify(ledger, null, 2) + "\n");
   return ledger;
 }
 

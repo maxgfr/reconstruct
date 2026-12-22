@@ -32,7 +32,8 @@ node scripts/analyze.mjs --repo <REPO> --out <OUT> --mode <MODE> --level <LEVEL>
   [--tdd] [--merge] [--features] [--specs]
 ```
 
-`--help` lists every flag. `--json` prints the inventory and writes nothing.
+`--help` lists every flag. `--json` prints the inventory and writes nothing; a
+mode with no JSON form refuses it (exit 2).
 
 ### 3. Orient — cheaply
 

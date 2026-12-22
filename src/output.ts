@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { redactText } from "./redact.js";
+import { decodeText, redactText } from "./redact.js";
 import { shellArg } from "./shell.js";
+import { assertInTree, staysInTree, writeInTree } from "./tree-write.js";
 import type { Artifact, Options, RenderResult } from "./types.js";
+import { isReconstructOutput } from "./walk.js";
 
 /** A mirror copy that could not be written (the destination path and the errno code). */
 export interface CopyFailure {
@@ -54,9 +56,26 @@ const sha256 = (text: string | Buffer): string => createHash("sha256").update(te
  * them; an edited one is kept and reported. Copy failures other than a source
  * that vanished mid-run (ENOSPC, EACCES, EISDIR…) are reported so an incomplete
  * mirror never passes for a complete one.
+ *
+ * Every destination is checked before the first write: one that a symbolic link
+ * sends outside the tree, or a file this engine did not write, stops the run
+ * with nothing changed.
  */
 export function writeOutput(result: RenderResult, opts: Options): WriteReport {
   const previous = readGeneratedManifest(opts.out);
+  // The stamped inventory goes first: after an interrupted run it is what tells
+  // the next one that the partial tree is the engine's own.
+  const artifacts = [...result.artifacts].sort((a, b) => Number(b.relPath === "inventory.json") - Number(a.relPath === "inventory.json"));
+  assertInTree(opts.out, new Set([GENERATED_MANIFEST, ...artifacts.map((a) => a.relPath), ...result.copies.map((c) => relative(opts.out, c.to))]));
+  if (!opts.standalone && !opts.force && !previous && !isReconstructOutput(opts.out)) {
+    const foreign = artifacts.filter((a) => existsSync(join(opts.out, a.relPath))).map((a) => a.relPath);
+    if (foreign.length) {
+      throw new Error(
+        `${opts.out} is not a reconstruction and already holds ${foreign.length} file(s) this run would replace: ${foreign.slice(0, 5).join(", ")}` +
+          `${foreign.length > 5 ? ", …" : ""} — choose another --out, or pass --force to replace them`,
+      );
+    }
+  }
   const manifest: GeneratedManifest = { version: 1, artifacts: {}, copies: {} };
   // One mkdir per directory, not one per file: a mirror copy of a large repo
   // is tens of thousands of files in a few hundred directories.
@@ -66,11 +85,14 @@ export function writeOutput(result: RenderResult, opts: Options): WriteReport {
     mkdirSync(dir, { recursive: true });
     made.add(dir);
   };
-  for (const a of result.artifacts) {
+  for (const a of artifacts) {
     const dest = join(opts.out, a.relPath);
     ensureDir(dirname(dest));
-    writeFileSync(dest, a.content, "utf8");
-    manifest.artifacts[toPosix(a.relPath)] = sha256(a.content);
+    // Documents quote the repo and the plan: they pass the same redaction as a
+    // copied file. The inventory was redacted value by value when it was built.
+    const content = a.relPath.endsWith(".md") ? redactText(basename(a.relPath), a.content) : a.content;
+    writeFileSync(dest, content, "utf8");
+    manifest.artifacts[toPosix(a.relPath)] = sha256(content);
   }
   const copyFailures: CopyFailure[] = [];
   for (const c of result.copies) {
@@ -84,7 +106,7 @@ export function writeOutput(result: RenderResult, opts: Options): WriteReport {
       // (APFS, btrfs, XFS): no data is copied. Elsewhere Node falls back to a
       // plain copy.
       const redacted = redactedCopy(c.from);
-      if (redacted !== undefined) writeFileSync(c.to, redacted, "utf8");
+      if (redacted !== undefined) writeFileSync(c.to, redacted);
       else copyFileSync(c.from, c.to, constants.COPYFILE_FICLONE);
       const st = statSync(c.to);
       manifest.copies[toPosix(relative(opts.out, c.to))] = { size: st.size, mtimeMs: st.mtimeMs };
@@ -122,7 +144,7 @@ export function writeOutput(result: RenderResult, opts: Options): WriteReport {
       ...Object.keys(previous.copies).filter((rel) => !(rel in manifest.copies) && !(rel in manifest.artifacts)),
     ];
     for (const rel of stale.sort()) {
-      if (!isInside(rel)) continue; // a hand-edited manifest never reaches outside the tree
+      if (!staysInTree(opts.out, rel)) continue; // neither a hand-edited manifest nor a link reaches outside the tree
       const same = unchanged(rel);
       if (same === undefined) continue;
       if (!same) {
@@ -141,24 +163,14 @@ export function writeOutput(result: RenderResult, opts: Options): WriteReport {
 // Past this size a file is copied as is: reading it whole to scan it is not
 // worth it, and text that large is generated output or a data dump.
 const MAX_REDACT_BYTES = 32 * 1024 * 1024;
-const SNIFF_BYTES = 8192;
-const utf8 = new TextDecoder("utf-8", { fatal: true });
 
-/** The redacted text of a file to copy, or undefined when it is copied byte for byte (binary, too large, or nothing to redact). */
-function redactedCopy(from: string): string | undefined {
-  const name = basename(from);
+/** The redacted bytes of a file to copy, or undefined when it is copied byte for byte (binary, too large, or nothing to redact). */
+function redactedCopy(from: string): Buffer | undefined {
   if (statSync(from).size > MAX_REDACT_BYTES) return undefined;
-  const buf = readFileSync(from);
-  // Binary (a NUL in the head, as the walk sniffs it) or not valid UTF-8: not text to scan.
-  if (buf.subarray(0, SNIFF_BYTES).includes(0)) return undefined;
-  let text: string;
-  try {
-    text = utf8.decode(buf);
-  } catch {
-    return undefined;
-  }
-  const out = redactText(name, text);
-  return out === text ? undefined : out;
+  const decoded = decodeText(readFileSync(from));
+  if (!decoded) return undefined;
+  const out = redactText(basename(from), decoded.text);
+  return out === decoded.text ? undefined : decoded.encode(out);
 }
 
 function toPosix(rel: string): string {
@@ -206,12 +218,14 @@ export function formatCopyFailures(failures: readonly CopyFailure[]): string | u
  * `docs/adr/*` so an agent-authored version is never clobbered by a re-run.
  */
 export function writeArtifactsIfAbsent(artifacts: Artifact[], outDir: string): string[] {
+  assertInTree(
+    outDir,
+    artifacts.map((a) => a.relPath),
+  );
   const written: string[] = [];
   for (const a of artifacts) {
-    const dest = join(outDir, a.relPath);
-    if (existsSync(dest)) continue;
-    mkdirSync(dirname(dest), { recursive: true });
-    writeFileSync(dest, a.content, "utf8");
+    if (existsSync(join(outDir, a.relPath))) continue;
+    writeInTree(outDir, a.relPath, redactText(basename(a.relPath), a.content));
     written.push(a.relPath);
   }
   return written;

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { orderFeatures, slugify } from "./features.js";
 import { detectStylingLibraries } from "./design.js";
+import { redactValue } from "./redact.js";
 import { VERSION } from "./types.js";
 import type {
   Artifact,
@@ -31,7 +32,7 @@ export function loadPlan(path: string): ScratchPlan {
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = redactValue(JSON.parse(raw) as unknown);
   } catch (e) {
     throw new Error(`invalid plan.json at ${path}: ${(e as Error).message}`);
   }

@@ -146,6 +146,11 @@ function matchesScope(rules: readonly IgnoreRule[], rel: string): boolean {
   return false;
 }
 
+/** Whether `--exclude` covers a repo-relative file, for the readers that open a known manifest without the walk. */
+export function isExcluded(exclude: string[] | undefined, rel: string): boolean {
+  return matchesScope(compileScopeGlobs(exclude), rel);
+}
+
 /**
  * A reconstruct output directory carries an `inventory.json` stamped
  * `"generatedWith": "reconstruct@<ver>"`. Detecting that signature lets us prune

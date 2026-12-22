@@ -1,8 +1,10 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, constants, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { REA_EVIDENCE_DIR } from "./evidence.js";
+import { redactValue } from "./redact.js";
+import { assertInTree, staysInTree, writeInTree } from "./tree-write.js";
 
 // rea, underneath. When the repo ships compiled artifacts the source walk cannot
 // read (a native library, a .wasm module, an Electron .asar, an APK…) and the
@@ -347,18 +349,19 @@ export async function runRea(repo: string, out: string, artifacts: string[], opt
   const dir = join(out, REA_EVIDENCE_DIR);
   const previous = readPreviousIndex(dir);
   if (opts.mode === "off" || artifacts.length === 0) {
-    forgetRemovedArtifacts(dir, previous, artifacts);
+    forgetRemovedArtifacts(out, previous, artifacts);
     return { status: "unavailable", artifacts: [] };
   }
   assertReaAvailable(opts.mode, artifacts, env);
   const bin = locateRea(env);
   if (!bin) {
-    forgetRemovedArtifacts(dir, previous, artifacts);
+    forgetRemovedArtifacts(out, previous, artifacts);
     return { status: "unavailable", artifacts: [] };
   }
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const max = opts.maxArtifacts ?? DEFAULT_MAX_ARTIFACTS;
   const deadline = Date.now() + (opts.budgetMs ?? DEFAULT_BUDGET_MS);
+  assertInTree(out, [`${REA_EVIDENCE_DIR}/INDEX.json`]);
   mkdirSync(dir, { recursive: true });
   const report: ReaReport = { status: "ran", bin, artifacts: [] };
 
@@ -382,6 +385,7 @@ export async function runRea(repo: string, out: string, artifacts: string[], opt
       const arg = exporter && pathArg(exporter);
       if (!exporter || !arg) return undefined;
       const rel = `${REA_EVIDENCE_DIR}/${name}`;
+      if (!staysInTree(out, rel)) return undefined;
       const overwrite = "overwrite" in (exporter.inputSchema?.properties ?? {}) ? { overwrite: true } : {};
       try {
         const res = await rpc.request("tools/call", { name: exporter.name, arguments: { [arg]: join(out, rel), ...overwrite } }, timeoutMs);
@@ -462,8 +466,8 @@ export async function runRea(repo: string, out: string, artifacts: string[], opt
         continue;
       }
       const file = `${slugs.get(rel)}.json`;
-      const body = JSON.stringify({ artifact: rel, tools: succeeded, results }, null, 2);
-      writeFileSync(join(dir, file), `${body}\n`);
+      const body = JSON.stringify(redactValue({ artifact: rel, tools: succeeded, results }), null, 2);
+      writeInTree(out, `${REA_EVIDENCE_DIR}/${file}`, `${body}\n`);
       report.artifacts.push({
         path: rel,
         status: "inspected",
@@ -488,8 +492,8 @@ export async function runRea(repo: string, out: string, artifacts: string[], opt
   } finally {
     client?.close();
   }
-  pruneStaleEvidence(dir, previous, report);
-  writeFileSync(join(dir, "INDEX.json"), `${JSON.stringify(report, null, 2)}\n`);
+  pruneStaleEvidence(out, previous, report);
+  writeInTree(out, `${REA_EVIDENCE_DIR}/INDEX.json`, `${JSON.stringify(redactValue(report), null, 2)}\n`);
   return report;
 }
 
@@ -515,11 +519,11 @@ function readPreviousIndex(dir: string): ReaReport | undefined {
  * evidence ids stop resolving. Files the agent exported itself are not in any
  * INDEX and are never touched.
  */
-function pruneStaleEvidence(dir: string, previous: ReaReport | undefined, current: ReaReport): void {
+function pruneStaleEvidence(out: string, previous: ReaReport | undefined, current: ReaReport): void {
   if (!previous) return;
   const keep = new Set(indexedFiles(current));
   for (const rel of indexedFiles(previous)) {
-    if (!keep.has(rel)) rmSync(join(dir, rel.slice(REA_EVIDENCE_DIR.length + 1)), { force: true });
+    if (!keep.has(rel) && staysInTree(out, rel)) rmSync(join(out, rel), { force: true });
   }
 }
 
@@ -529,15 +533,15 @@ function pruneStaleEvidence(dir: string, previous: ReaReport | undefined, curren
  * here — but the evidence of artifacts that are GONE no longer describes
  * anything, so it and their INDEX entries are removed.
  */
-function forgetRemovedArtifacts(dir: string, previous: ReaReport | undefined, artifacts: string[]): void {
+function forgetRemovedArtifacts(out: string, previous: ReaReport | undefined, artifacts: string[]): void {
   if (!previous) return;
   const present = new Set(artifacts);
   const gone = previous.artifacts.filter((a) => !present.has(a.path));
   if (!gone.length) return;
   const kept: ReaReport = { ...previous, artifacts: previous.artifacts.filter((a) => present.has(a.path)) };
   if (!kept.artifacts.some((a) => a.status === "inspected")) delete kept.bundle;
-  pruneStaleEvidence(dir, previous, kept);
-  writeFileSync(join(dir, "INDEX.json"), `${JSON.stringify(kept, null, 2)}\n`);
+  pruneStaleEvidence(out, previous, kept);
+  writeInTree(out, `${REA_EVIDENCE_DIR}/INDEX.json`, `${JSON.stringify(kept, null, 2)}\n`);
 }
 
 /** One line for the CLI summary. */

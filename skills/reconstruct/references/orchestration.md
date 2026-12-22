@@ -137,7 +137,9 @@ a measured fact (`noProgress`), not a vibe.
 ```
 
 Findings file shape: `{ "findings": [ … ] }` (a bare array or the worklist's
-`{ "units": [{ feature, findings }] }` shape are also accepted).
+`{ "units": [{ feature, findings }] }` shape are also accepted). Every finding needs a
+`feature`, its own or its unit's: `--apply` rejects the file otherwise, since a blocker tied to no
+feature could not gate.
 
 **Soundness of the optimization.** "Only re-review what changed" never drops a real
 blocker. A feature's blockers are re-decided in a round only if the agent **touched**

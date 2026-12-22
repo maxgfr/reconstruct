@@ -484,13 +484,17 @@ pnpm run typecheck
 The analyzer only **reads** the target repo's filesystem and **copies** files into the
 output; a live dotenv file (`.env`, `.env.local`, `.envrc`…) is copied with its values blanked
 and its key names kept. Every other text copy (config in `data/`, the `source/` mirror, source
-embedded in PRDs, and original files served by `reconstruct_read`) has its recognized secret
+embedded in PRDs, and original files served by `reconstruct_read`), and every other output
+(`inventory.json`, `--json`, generated documents, messages, MCP answers), has its recognized secret
 values replaced with `REDACTED`: private-key bodies, known token formats (AWS, GitHub, GitLab,
-Slack, Stripe, Google, OpenAI, Anthropic, npm, SendGrid, JWT…), URL passwords and string values
-of secret-named keys (`password`, `client_secret`, `api_key`, `access_token`…). Key names,
-structure and line numbers are kept. Placeholders and env references (`${FOO}`, `<your-key>`,
+Slack, Stripe, Google, OpenAI, Anthropic, npm, SendGrid, JWT…), URL credentials (password, token
+used as the user, `?access_token=`) and the values of secret-named keys, variables and
+flags (`password`, `client_secret`, `api_key`, `--token`…), accented and non-Latin values included.
+Recognition works on shape: a short, dictionary-like or space-separated secret can pass, so review
+the output before you share it. Key names, structure and line numbers are kept. Placeholders and env references (`${FOO}`, `<your-key>`,
 `changeme`) stay as written, so a template such as `.env.example` keeps its documented values.
-Analysis never
+It writes only inside `--out`: a symbolic link in the output that leads elsewhere stops the run
+before the first write. Analysis never
 executes the analyzed project's code. When the repo ships compiled
 artifacts and an `rea` executable is installed, the scaffold runs rea's static inspection tools
 on them; `--rea off` disables that. It installs rea only through `--install-rea`, which asks first and installs a pinned release

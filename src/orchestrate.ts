@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { agentContracts, phaseWorkflowScript, runbookMd } from "./orchestrate-templates.js";
 import { recomputeReviewGate } from "./review.js";
 import { shellArg } from "./shell.js";
+import { assertInTree, writeInTree } from "./tree-write.js";
 import type { Inventory, ReviewResult, ReviewWorklist } from "./types.js";
 
 // ---------------------------------------------------------------------------
@@ -265,21 +266,25 @@ export function orchestrateRun(outDir: string, engineAbs: string, opts: Orchestr
     selected = [ph];
   }
 
-  const orchDir = join(out, "orchestration");
-  const agentsDir = join(orchDir, "agents");
-  mkdirSync(join(orchDir, "out"), { recursive: true });
-  mkdirSync(agentsDir, { recursive: true });
+  const contracts = Object.entries(agentContracts(out, engineAbs));
+  assertInTree(out, [
+    "orchestration/out/x",
+    "orchestration/RUNBOOK.md",
+    ...contracts.map(([name]) => `orchestration/agents/${name}.md`),
+    ...selected.map((ph) => `orchestration/${ph.name}.workflow.mjs`),
+  ]);
+  mkdirSync(join(out, "orchestration", "out"), { recursive: true });
 
   const written: string[] = [];
   const notices: string[] = [];
+  const write = (rel: string, content: string): void => {
+    writeInTree(out, rel, content);
+    written.push(join(out, rel));
+  };
 
   // Contracts: every role, every call (idempotent overwrite) — they double as the
   // RUNBOOK's self-pass checklists, so eco mode needs them too.
-  for (const [name, content] of Object.entries(agentContracts(out, engineAbs))) {
-    const p = join(agentsDir, `${name}.md`);
-    writeFileSync(p, content);
-    written.push(p);
-  }
+  for (const [name, content] of contracts) write(`orchestration/agents/${name}.md`, content);
 
   if (!opts.eco) {
     for (const ph of selected) {
@@ -292,15 +297,11 @@ export function orchestrateRun(outDir: string, engineAbs: string, opts: Orchestr
       }
       const batch = batchSizeFor(ph.name, ph.items, opts.batchSize);
       notices.push(batchNotice(ph.name, ph.items, batch, opts.batchSize));
-      const p = join(orchDir, `${ph.name}.workflow.mjs`);
-      writeFileSync(p, phaseWorkflowScript(ph, out, engineAbs, batch));
-      written.push(p);
+      write(`orchestration/${ph.name}.workflow.mjs`, phaseWorkflowScript(ph, out, engineAbs, batch));
     }
   }
 
-  const rb = join(orchDir, "RUNBOOK.md");
-  writeFileSync(rb, runbookMd(phases, out, engineAbs));
-  written.push(rb);
+  write("orchestration/RUNBOOK.md", runbookMd(phases, out, engineAbs));
 
   return { exitCode: 0, written, notices, errors: [], phases };
 }

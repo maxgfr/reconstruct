@@ -1,6 +1,7 @@
 import { VERSION } from "../types.js";
 import { callTool, ToolError, type HandlerDefaults, type ToolRunner } from "./handlers.js";
 import { getPrompt, PROMPTS, PromptError } from "./prompts.js";
+import { redactMessage } from "../redact.js";
 import { listResources, readResource, ResourceError } from "./resources.js";
 import { toolsFor, UNTRUSTED_CONTENT_TOOLS, type ToolDecl } from "./tools.js";
 import {
@@ -235,5 +236,5 @@ export function createServer(opts: ServerOptions = {}): McpServer {
 }
 
 function errMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  return redactMessage(e instanceof Error ? e.message : String(e));
 }

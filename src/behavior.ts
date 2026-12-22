@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
+import { redactSecrets } from "./redact.js";
 
 const OUTPUT_CAP = 65_536;
 interface Command {
@@ -142,5 +143,27 @@ export function compareBehavior(casesPath: string, opts: { originalDir: string; 
     scope:
       "Only the listed exercised cases and their exact stdout, stderr and exit codes are compared. No global equivalence, side-effect, timing, network or UI fidelity is claimed. Commands run with local user privileges; this is not a sandbox.",
     cases: results,
+  };
+}
+
+/**
+ * The printable form of a comparison: secrets a compared program printed are
+ * redacted, in the text and in the exact bytes that mirror it. The verdicts were
+ * reached on the real output.
+ */
+export function redactObservations(result: ReturnType<typeof compareBehavior>): ReturnType<typeof compareBehavior> {
+  const stream = (text: string, base64: string): [string, string] => {
+    const safe = redactSecrets(text, "", true);
+    return safe === text ? [text, base64] : [safe, Buffer.from(safe, "utf8").toString("base64")];
+  };
+  const observation = (o: Observation | undefined): Observation | undefined => {
+    if (!o) return o;
+    const [stdout, stdoutBase64] = stream(o.stdout, o.stdoutBase64);
+    const [stderr, stderrBase64] = stream(o.stderr, o.stderrBase64);
+    return { ...o, stdout, stdoutBase64, stderr, stderrBase64 };
+  };
+  return {
+    ...result,
+    cases: result.cases.map((c) => ({ ...c, ...(c.original ? { original: observation(c.original), rebuilt: observation(c.rebuilt) } : {}) })),
   };
 }

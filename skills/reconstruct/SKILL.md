@@ -89,11 +89,10 @@ in **[convergence-loop.md](references/convergence-loop.md)**. Do not improvise s
 - **Secret values never leave the target.** Read and write env-var *names*, never their values:
   never print, copy, quote, commit or pass in a tool call a credential found in the repo, in
   `data/config/` or anywhere else (API keys, tokens, passwords, private keys, connection strings).
-  The engine already blanks, in every copy it writes (`data/`, `source/`, embedded source,
-  `reconstruct_read` of an original file), the values of live dotenv files (`.env`, `.env.local`,
-  `.envrc`…) and recognized secret values anywhere else: private-key bodies, known token formats,
-  URL passwords and string values of secret-named keys, each replaced with `REDACTED` (key names
-  and line numbers kept). Read config through its redacted copy in `<OUT>/data/config/` rather
+  The engine blanks, in everything it writes or prints, the values of live dotenv files (`.env`,
+  `.env.local`, `.envrc`…) and recognized secret values anywhere else: private-key bodies, known
+  token formats, URL credentials and values of secret-named keys, each replaced with `REDACTED`
+  (key names and line numbers kept). Read config through its redacted copy in `<OUT>/data/config/` rather
   than the original whenever a copy exists. A value the redaction missed, met in the target, still
   stays out of your output: write `<NAME>` placeholders or `${ENV_VAR}` references in the PRDs,
   and record a hard-coded secret as a finding, not as a value.
@@ -215,8 +214,7 @@ exists exits 2 and names the command that produces it. Protocol:
 ## Safety
 
 The analyzer only **reads** the target repo and **copies** files into the output, with the
-values of live dotenv files and recognized secret values (private keys, known token formats, URL
-passwords, string values of secret-named keys) replaced in every copy. It never executes the analyzed project's code during
+values of live dotenv files and recognized secret values replaced in every copy. It never executes the analyzed project's code during
 analysis. Its only system change, `--install-rea` (a global npm install of a pinned rea release),
 runs on the user's explicit yes, never on its own. The separate opt-in
 `--compare <cases.json> --original <dir> --rebuilt <dir> --run-tests` mode executes

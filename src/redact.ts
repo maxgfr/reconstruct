@@ -13,6 +13,10 @@
 //   secret-named keys. Placeholders, env references and ordinary values stay.
 //
 // Both keep the line count, so line numbers still match the original file.
+//
+// Every output goes through this module: file copies and embedded source through
+// `redactText`, the inventory and other JSON through `redactValue`, terminal and
+// MCP messages through `redactMessage`.
 
 /** Name segments that mark a dotenv file as a committed template, not live values. */
 const TEMPLATE_SEGMENTS = new Set(["example", "examples", "sample", "samples", "template", "templates", "tpl", "dist", "defaults", "default", "schema"]);
@@ -72,6 +76,30 @@ export function redactDotenv(text: string): string {
 /** What a recognized secret value is replaced with, in every copy the engine writes. */
 export const REDACTED = "REDACTED";
 
+const SNIFF_BYTES = 8192;
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/**
+ * A file's text and the way back to its bytes, or undefined for binary content.
+ * Besides UTF-8: UTF-16 with a byte-order mark, and anything else read as
+ * Latin-1, which maps every byte to one character and back. Both used to be
+ * copied unread, passwords included.
+ */
+export function decodeText(buf: Buffer): { text: string; encode: (text: string) => Buffer } | undefined {
+  const utf16 = (b: Buffer) => b.length % 2 === 0;
+  if (buf[0] === 0xff && buf[1] === 0xfe && utf16(buf)) return { text: buf.toString("utf16le"), encode: (t) => Buffer.from(t, "utf16le") };
+  if (buf[0] === 0xfe && buf[1] === 0xff && utf16(buf)) {
+    return { text: Buffer.from(buf).swap16().toString("utf16le"), encode: (t) => Buffer.from(t, "utf16le").swap16() };
+  }
+  // A NUL in the head is binary, as the walk sniffs it.
+  if (buf.subarray(0, SNIFF_BYTES).includes(0)) return undefined;
+  try {
+    return { text: utf8.decode(buf), encode: (t) => Buffer.from(t, "utf8") };
+  } catch {
+    return { text: buf.toString("latin1"), encode: (t) => Buffer.from(t, "latin1") };
+  }
+}
+
 /** Redact one copied file's text: a live dotenv file loses every value, anything else its recognized secrets. */
 export function redactText(baseName: string, text: string): string {
   return isSecretDotenv(baseName) ? redactDotenv(text) : redactSecrets(text, baseName);
@@ -110,7 +138,16 @@ const TOKEN_FORMATS: { re: RegExp; ok?: (body: string) => boolean }[] = [
 ];
 
 /** `scheme://user:password@host`: the password (greedy up to the last `@` of the authority). */
-const URL_CREDENTIALS = /\b([A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s:@/?#"'`<>]*:)([^\s/?#"'`<>]+)(@)(?=[\w[])/g;
+const URL_CREDENTIALS = /\b([A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s:@/?#"'`<>]*:)([^\s/?#"'`<>]+)(@)(?=[\p{L}\p{N}_[])/gu;
+/** `scheme://token@host`: a lone user name that looks random is a token (`git@` and `deploy@` are not). */
+const URL_USER_TOKEN = /\b([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^\s:@/?#"'`<>]{16,})(@)(?=[\p{L}\p{N}_[])/gu;
+/** A URL with a query or fragment, whose secret-named parameters are redacted. */
+const URL_WITH_PARAMS = /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`<>?#]*[?#][^\s"'`<>]+/g;
+const URL_PARAM = /([?&#]([A-Za-z_][\w.-]*)=)([^&#]+)/g;
+/** `API_KEY=value cmd`: an environment assignment inside a line (a package script, a `run:` step, a README command). */
+const INLINE_ENV = /(?<![\w.$/-])([A-Z][A-Z0-9_]*)(=(?:\\?["'])?)([^\s"'`;&|<>()\\,]+)/g;
+/** `--password value` / `--api-key=value` in a command line. */
+const INLINE_FLAG = /(?<![\w-])(--([A-Za-z][\w-]*)(?:=|[ \t]+)(?:\\?["'])?)([^\s"'`;&|<>()\\,]+)/g;
 /** An HTTP `Authorization` value: `Bearer <token>`, `Basic <base64>`, `Token <key>`. */
 const AUTH_SCHEME = /\b(Bearer|Basic|Token)(\s+)([A-Za-z0-9+/_.~-]{16,}={0,2})(?![\w+/=.~-])/g;
 /** An npm registry credential (`//registry/:_authToken=…`), in `.npmrc` or echoed into one. */
@@ -119,8 +156,12 @@ const NPMRC_AUTH = /(:_(?:authToken|auth|password)\s*=\s*)([^\s"'`#;]+)/g;
 const CONN_PASSWORD_AFTER_SEMI = /(;\s*(?:password|pwd)\s*=\s*)([^;"'`\r\n]*[^;"'`\s])/gi;
 const CONN_PASSWORD_LEADING = /(["'`]\s*(?:password|pwd)\s*=\s*)([^;"'`\r\n]*[^;"'`\s])(?=\s*;)/gi;
 
-/** `key: "value"` / `key = 'value'` / `"key": "value"` / `key => "value"` / `key := "value"`, on one line. */
-const QUOTED_ASSIGNMENT = /(?<![\w.$-])(["'`]?)([A-Za-z_][\w.-]*)\1(\s*(?::=|=>|:|=)(?!=)\s*)(["'`])((?:\\.|(?!\4)[^\\\r\n])*)\4/g;
+/**
+ * `key: "value"` / `key = 'value'` / `"key": "value"` / `key => "value"` / `key := "value"`, on one line, with the
+ * type a declaration may carry (`key: string = "value"`, `key string = "value"`) and a string prefix (`b"value"`).
+ */
+const QUOTED_ASSIGNMENT =
+  /(?<![\w.$-])(["'`]?)([A-Za-z_][\w.-]*)\1((?:[?!]?\s*:\s*[A-Za-z_][\w.]{0,40}(?=\s*=)|\s+\*?string(?=\s*=))?\s*(?::=|=>|:|=)(?!=)\s*(?:[bBrRuUfF]{1,2}(?=["']))?)(["'`])((?:\\.|(?!\4)[^\\\r\n])*)\4/g;
 /** A bare `key: value` / `KEY=value` line (YAML, INI, .properties, TOML, shell, Dockerfile, compose lists). */
 const BARE_ASSIGNMENT = /^(\s*(?:-\s+)?(?:(?:export|ENV|ARG|set|readonly|declare)\s+)?)(["']?)([A-Za-z_][\w.-]*)\2(\s*(?::=|[:=])\s*)(.*)$/;
 /** `<password>value</password>` (XML config: Maven settings, web.config…). */
@@ -302,7 +343,19 @@ function isPlaceholder(value: string): boolean {
 
 /** A random-looking token: long, no spaces, letters and digits, not a dotted/kebab/snake word sequence. */
 function looksRandom(v: string): boolean {
-  return v.length >= 16 && !/\s/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v) && !/^[A-Za-z]+(?:[-_.:/][A-Za-z0-9]+)*$/.test(v);
+  return v.length >= 16 && !/\s/.test(v) && /\d/.test(v) && /\p{L}/u.test(v) && !/^[A-Za-z]+(?:[-_.:/][A-Za-z0-9]+)*$/.test(v);
+}
+
+/**
+ * A non-ASCII value that reads as a word on screen (`Contraseña`,
+ * `API-Schlüssel`, `パスワードは8文字以上`) rather than a password. Translation
+ * catalogs use the same key names as config files, so the shape has to decide:
+ * capitalised words without a digit, and text in a script without letter case
+ * unless it carries Latin letters with a digit, or a long number.
+ */
+function isLabel(v: string): boolean {
+  if (/\p{Lo}/u.test(v)) return !(/\d{4}/.test(v) || (/\d/.test(v) && /[A-Za-z]/.test(v)));
+  return /^[^\p{L}\p{N}]*\p{Lu}[\p{L}\p{M}]*(?:[-'’/&][\p{L}\p{M}]+)*[^\p{L}\p{N}]*$/u.test(v);
 }
 
 const normalizeName = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -310,7 +363,7 @@ const normalizeName = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/
 /**
  * Whether a literal assigned to a secret-named key is a real value to redact.
  * Conservative: short strings, numbers, booleans, URLs (their password has its
- * own rule), paths, file names, prose and labels (i18n catalogs), env-var
+ * own rule), paths, file names, prose and labels (i18n catalogs, see `isLabel`), env-var
  * names, word lists and validation rules, column types and `user:` fragments
  * are all left alone.
  */
@@ -322,7 +375,7 @@ function isSecretValue(value: string, key: string, strength: "strong" | "weak"):
   if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(v)) return false;
   if (/^(?:\/|\.\.?\/|~\/|[A-Za-z]:\\)/.test(v) || /^[\w.-]*(?:\/[\w.-]+)+\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(v)) return false;
   if (/\.(?:pem|key|crt|cer|der|p12|pfx|jks|keystore|json|ya?ml|txt|gpg|asc|pub)$/i.test(v)) return false;
-  if (/\s/.test(v) || /[\u0080-\uFFFF]/.test(v)) return false;
+  if (/\s/.test(v) || (/[^\0-\x7F]/.test(v) && isLabel(v))) return false;
   if (/^[A-Z][a-z]+$/.test(v) || /^:|:$/.test(v)) return false;
   if (/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(v)) return false;
   if (/^[A-Za-z_]+(?::[^|\s]*)?(?:\|[A-Za-z_]+(?::[^|\s]*)?)+$/.test(v)) return false;
@@ -339,6 +392,24 @@ function allowsBareValues(baseName: string): boolean {
   const dot = name.lastIndexOf(".");
   const ext = dot === -1 ? "" : name.slice(dot);
   return [".yml", ".yaml", ".ini", ".cfg", ".conf", ".cnf", ".properties", ".toml", ".env", ".sh", ".bash", ".zsh", ".tfvars", ".envrc"].includes(ext);
+}
+
+/**
+ * Redact environment assignments and long flags inside a line. In code such a
+ * run of characters may be an expression, so only a random-looking value counts
+ * there; `command` says the text holds command lines (config, JSON, docs).
+ */
+function redactInline(line: string, command: boolean): string {
+  const secret = (key: string, value: string): boolean => {
+    const strength = secretKeyStrength(key);
+    return strength !== undefined && isSecretValue(value, key, command ? strength : "weak");
+  };
+  const out = line.replace(INLINE_ENV, (whole, key: string, sep: string, value: string) => (secret(key, value) ? key + sep + REDACTED : whole));
+  if (!command) return out;
+  return out.replace(INLINE_FLAG, (whole, head: string, key: string, value: string) =>
+    // `--secret id=npm,src=.npmrc` describes a secret, it does not carry one.
+    secret(key, value) && !/^\w+=./.test(value) ? head + REDACTED : whole,
+  );
 }
 
 /** Redact secret-named keys' literal values on one line. */
@@ -380,9 +451,10 @@ function redactKeyedValues(line: string, bare: boolean): string {
  * YAML, TOML, INI, .properties, XML and code assignments. Key names, quotes,
  * comments, structure and the line count are kept; placeholders, env
  * references and ordinary values are left alone. `baseName` enables bare
- * (unquoted) values for config formats where they are strings.
+ * (unquoted) values for config formats where they are strings; `command` says
+ * whether the text holds command lines, by default from the file's type.
  */
-export function redactSecrets(text: string, baseName = ""): string {
+export function redactSecrets(text: string, baseName = "", command = allowsBareValues(baseName) || /\.(?:jsonc?|json5|md|mdx)$/i.test(baseName)): string {
   let out = text.replace(PEM_BLOCK, (whole, begin: string, body: string, end: string) =>
     /[A-Za-z0-9+/]{40,}/.test(body) ? begin + body.replace(/(?<!\\)[A-Za-z0-9+/=]{4,}/g, REDACTED) + end : whole,
   );
@@ -391,6 +463,13 @@ export function redactSecrets(text: string, baseName = ""): string {
   }
   out = out
     .replace(URL_CREDENTIALS, (whole, head: string, password: string, at: string) => (isPlaceholder(password) ? whole : head + REDACTED + at))
+    .replace(URL_USER_TOKEN, (whole, head: string, user: string, at: string) => (looksRandom(user) && !isPlaceholder(user) ? head + REDACTED + at : whole))
+    .replace(URL_WITH_PARAMS, (url) =>
+      url.replace(URL_PARAM, (whole, head: string, key: string, value: string) => {
+        const strength = secretKeyStrength(key);
+        return strength && isSecretValue(value, key, strength) ? head + REDACTED : whole;
+      }),
+    )
     .replace(AUTH_SCHEME, (whole, scheme: string, space: string, value: string) =>
       isPlaceholder(value) || !/\d/.test(value) || !/[A-Za-z]/.test(value) ? whole : scheme + space + REDACTED,
     )
@@ -400,6 +479,27 @@ export function redactSecrets(text: string, baseName = ""): string {
   if (!SECRETISH.test(out)) return out;
   const bare = allowsBareValues(baseName);
   const lines = out.split(/(\r?\n)/);
-  for (let i = 0; i < lines.length; i += 2) lines[i] = redactKeyedValues(lines[i] as string, bare);
+  for (let i = 0; i < lines.length; i += 2) lines[i] = redactInline(redactKeyedValues(lines[i] as string, bare), command);
   return lines.join("");
+}
+
+/**
+ * Redact every string of a JSON-like value: the inventory, a plan, a tool
+ * result. Values lifted out of a manifest (a script, a dependency URL) lost the
+ * file they came from, so a one-line string is read as a command line. Key names stay.
+ */
+export function redactValue<T>(value: T): T {
+  if (typeof value === "string") return redactSecrets(value, "", !value.includes("\n")) as T;
+  if (Array.isArray(value)) return value.map(redactValue) as T;
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactValue(v)])) as T;
+  return value;
+}
+
+/**
+ * A message for the terminal or an MCP client. `JSON.parse` quotes the text
+ * around the fault, which may be half a secret no pattern recognizes: the quote
+ * goes, the reason stays.
+ */
+export function redactMessage(message: string): string {
+  return redactSecrets(message.replace(/, (?:\.{3})?"[\s\S]*?"(?:\.{3})? is not valid JSON/g, ": not valid JSON"), "", true);
 }

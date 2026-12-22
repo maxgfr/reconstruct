@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CheckResult } from "./check.js";
+import { assertInTree, writeInTree } from "./tree-write.js";
 import type { Inventory, ReviewCategory, ReviewFinding, ReviewResult, ReviewSeverity, ReviewUnit, ReviewWorklist } from "./types.js";
 import { prdUnits } from "./units.js";
 
@@ -81,7 +82,7 @@ function baselineDrift(baseline: ContentBaseline, current: ContentBaseline): str
 function normalizeProblem(s: string): string {
   return s
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim();
 }
 
@@ -127,8 +128,9 @@ export function runReview(outDir: string): ReviewWorklist {
     changedSet,
     units,
   };
-  writeFileSync(join(outDir, "REVIEW.todo.json"), JSON.stringify(worklist, null, 2));
-  writeFileSync(join(outDir, "REVIEW.md"), renderWorklistMd(worklist));
+  assertInTree(outDir, ["REVIEW.todo.json", "REVIEW.md"]);
+  writeInTree(outDir, "REVIEW.todo.json", JSON.stringify(worklist, null, 2));
+  writeInTree(outDir, "REVIEW.md", renderWorklistMd(worklist));
   return worklist;
 }
 
@@ -241,19 +243,29 @@ function normalizeSeverity(raw: unknown): ReviewSeverity | null {
 const VALID_CATEGORY = new Set(CATEGORIES);
 
 // Normalize an agent-filled findings file: a bare array, `{ findings: [...] }`,
-// or the worklist shape `{ units: [{ feature, findings: [...] }] }`.
-function normalizeFindings(raw: any): ReviewFinding[] {
+// or the worklist shape `{ units: [{ feature, findings: [...] }] }`. Fails closed:
+// a file of another shape, or a finding that names no feature, used to count as
+// "nothing found" and passed the review with its blockers dropped.
+function normalizeFindings(raw: any, source: string): ReviewFinding[] {
+  const problems: string[] = [];
   let list: any[] = [];
   if (Array.isArray(raw)) list = raw;
   else if (Array.isArray(raw?.findings)) list = raw.findings;
   else if (Array.isArray(raw?.units)) {
-    for (const u of raw.units) {
-      for (const f of u?.findings ?? []) list.push({ feature: f.feature ?? u.feature, ...f });
+    for (const [i, u] of raw.units.entries()) {
+      if (u?.findings != null && !Array.isArray(u.findings)) problems.push(`unit ${i + 1}: \`findings\` must be an array`);
+      else for (const f of u?.findings ?? []) list.push(f && typeof f === "object" ? { ...f, feature: f.feature ?? u.feature } : f);
     }
+  } else {
+    problems.push('expected a bare array, { "findings": [...] } or { "units": [...] } — an empty array states a clean review');
   }
   const out: ReviewFinding[] = [];
-  for (const f of list) {
-    if (!f || typeof f.feature !== "string") continue;
+  for (const [i, f] of list.entries()) {
+    if (!f || typeof f.feature !== "string" || !f.feature.trim()) {
+      const said = typeof f?.problem === "string" ? ` ("${f.problem.slice(0, 80)}")` : "";
+      problems.push(`finding ${i + 1}${said}: missing \`feature\` — the slug of the reviewed unit`);
+      continue;
+    }
     const severity = normalizeSeverity(f.severity);
     const category: ReviewCategory = VALID_CATEGORY.has(f.category) ? f.category : "rebuild-test";
     const problem = typeof f.problem === "string" ? f.problem : "";
@@ -271,12 +283,17 @@ function normalizeFindings(raw: any): ReviewFinding[] {
     finding.id = typeof f.id === "string" && f.id ? f.id : findingId(finding);
     out.push(finding);
   }
+  if (problems.length) {
+    throw new Error(
+      `${source}: ${problems.length} unusable entr${problems.length === 1 ? "y" : "ies"} — fix and re-apply (fail-closed):\n  - ${problems.join("\n  - ")}`,
+    );
+  }
   return out;
 }
 
-/** A blocker gates buildability unless an independent verifier refuted it. */
+/** A blocker gates buildability unless an independent verifier refuted it. A severity edited into something unknown is one. */
 function gates(f: ReviewFinding): boolean {
-  return f.severity === "blocker" && f.verdict !== "refuted";
+  return f.severity !== "major" && f.severity !== "minor" && f.verdict !== "refuted";
 }
 
 // Phase B — reduce agent-filled findings into a pass / changed-set / no-progress
@@ -361,7 +378,7 @@ export function reduceFindings(
 // REVIEW.json.
 export function applyFindings(outDir: string, findingsPath: string): ReviewResult {
   const raw = JSON.parse(readFileSync(findingsPath, "utf8"));
-  const findings = normalizeFindings(raw);
+  const findings = normalizeFindings(raw, findingsPath);
 
   let round: number | undefined;
   let changedSet: string[] = [];
@@ -435,7 +452,7 @@ export function applyFindings(outDir: string, findingsPath: string): ReviewResul
     priorStale,
   });
   if (baseline) result.baseline = baseline;
-  writeFileSync(reviewPath, JSON.stringify(result, null, 2));
+  writeInTree(outDir, "REVIEW.json", JSON.stringify(result, null, 2));
   return result;
 }
 
@@ -451,8 +468,9 @@ export function recomputeReviewGate(rev: ReviewResult): string[] {
   const ids = new Set<string>();
   for (const f of rev.failures ?? []) if (f && typeof f.id === "string") ids.add(f.id);
   for (const f of rev.findings ?? []) {
-    if (!f || typeof f.feature !== "string") continue;
-    if (gates(f)) ids.add(f.id ?? findingId(f));
+    // `--apply` never writes a finding without a feature: this ledger was edited by hand.
+    if (!f || typeof f.feature !== "string") ids.add("malformed-finding");
+    else if (gates(f)) ids.add(f.id ?? findingId({ ...f, problem: String(f.problem ?? "") }));
   }
   return [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }

@@ -1,7 +1,8 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CheckResult } from "./check.js";
 import { canonicalJson, loadExternalEvidence, sha256Hex } from "./evidence.js";
+import { writeInTree } from "./tree-write.js";
 import type { Inventory, UnknownRecord, UnknownSeverity, UnknownStatus, UnknownsLedger } from "./types.js";
 import { resolveEvidence } from "./verify.js";
 
@@ -74,7 +75,7 @@ export function ensureUnknowns(outDir: string): UnknownsLedger {
   const existing = readUnknowns(outDir);
   if (existing) return existing;
   const seeded = seedUnknowns(readInventory(outDir));
-  writeFileSync(join(outDir, UNKNOWNS_FILE), JSON.stringify(seeded, null, 2) + "\n");
+  writeInTree(outDir, UNKNOWNS_FILE, JSON.stringify(seeded, null, 2) + "\n");
   return seeded;
 }
 
@@ -187,7 +188,7 @@ export function applyUnknownUpdates(outDir: string, updates: unknown): UnknownsL
   const num = (id: string) => (/^U\d+$/.test(id) ? Number(id.slice(1)) : Number.POSITIVE_INFINITY);
   const unknowns = [...byId.values()].sort((a, b) => num(a.id) - num(b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const out: UnknownsLedger = { version: 1, unknowns };
-  writeFileSync(join(outDir, UNKNOWNS_FILE), JSON.stringify(out, null, 2) + "\n");
+  writeInTree(outDir, UNKNOWNS_FILE, JSON.stringify(out, null, 2) + "\n");
   return out;
 }
 

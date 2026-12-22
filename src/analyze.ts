@@ -1,5 +1,5 @@
 import { basename, join } from "node:path";
-import { walk } from "./walk.js";
+import { isExcluded, walk } from "./walk.js";
 import { detectStack, detectNodeVersion } from "./detect/stack.js";
 import {
   detectWorkspaces,
@@ -17,6 +17,7 @@ import { REA_INSTALL_COMMAND } from "./rea.js";
 import { detectRoutes } from "./adapters/registry.js";
 import { cmp } from "./adapters/util.js";
 import { cachedRead, withReadCache } from "./read-cache.js";
+import { redactValue } from "./redact.js";
 import { detectI18n } from "./adapters/i18n.js";
 import { buildFeatures } from "./features.js";
 import { VERSION } from "./types.js";
@@ -189,10 +190,14 @@ export function opaqueArtifacts(files: FileInfo[]): string[] {
     .sort(cmp);
 }
 
-/** Deterministic, LLM-free analysis of a repository into a structured inventory. */
+/**
+ * Deterministic, LLM-free analysis of a repository into a structured inventory.
+ * Secret values are redacted here, once: every document, the `--json` output and
+ * the MCP answers are built from this object.
+ */
 export function analyze(opts: Options): Inventory {
   // Every stage below reads the same source files: one read each, shared.
-  return withReadCache(() => analyzeRepo(opts));
+  return redactValue(withReadCache(() => analyzeRepo(opts)));
 }
 
 function analyzeRepo(opts: Options): Inventory {
@@ -225,12 +230,14 @@ function analyzeRepo(opts: Options): Inventory {
   const docs = collectByCategory(files, "doc");
   const envSources = extractEnvVarSources(opts.repo, files, warnings);
   const envVars = Object.keys(envSources);
-  const scripts = extractScripts(opts.repo, warnings);
+  // An excluded manifest is not read for its scripts or its Node version either.
+  const readsPackage = !isExcluded(opts.exclude, "package.json");
+  const scripts = readsPackage ? extractScripts(opts.repo, warnings) : {};
   const hints = detectCandidates(opts.repo, files, stack);
   if (workspaces.length > 0) {
     enrichWorkspaceSurface(workspaces, routes, hints, schemas);
   }
-  const node = detectNodeVersion(opts.repo, warnings);
+  const node = readsPackage ? detectNodeVersion(opts.repo, warnings) : undefined;
   const features = buildFeatures(files, routes, i18n, opts.granularity, workspaces);
   const unknowns = computeUnknowns(opts.repo, stack, routes, hints, workspaces, files);
   const uniqueWarnings = [...new Set(warnings)].sort();

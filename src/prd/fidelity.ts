@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { redactText } from "../redact.js";
+import { decodeText, redactText } from "../redact.js";
 import type { CopyOp, Feature, Options } from "../types.js";
 import { codeFence } from "./markdown.js";
 
@@ -61,7 +61,8 @@ function embedSection(feature: Feature, opts: Options): string {
         continue;
       }
       // Secret values never reach a PRD: dotenv values and recognized secrets are blanked.
-      body = redactText(basename(rel), readFileSync(join(opts.repo, rel), "utf8"));
+      const bytes = readFileSync(join(opts.repo, rel));
+      body = redactText(basename(rel), decodeText(bytes)?.text ?? bytes.toString("utf8"));
     } catch {
       continue;
     }

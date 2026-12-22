@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { isMainThread, workerData } from "node:worker_threads";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { existsSync, readFileSync, statSync, realpathSync } from "node:fs";
-import { compareBehavior } from "./behavior.js";
+import { compareBehavior, redactObservations } from "./behavior.js";
 import { analyze, opaqueArtifacts } from "./analyze.js";
 import { assertReaAvailable, formatReaReport, installRea, REA_INSTALL_COMMAND, type ReaMode, runRea, spawnTarget } from "./rea.js";
 import { render } from "./prd/render.js";
@@ -15,14 +15,15 @@ import { checkFindings, checkOutput, formatCheckReport } from "./check.js";
 import { runVerify, applyVerdicts, foldSemantic, formatVerifyReport } from "./verify.js";
 import { runReview, applyFindings, foldReview, formatReviewReport } from "./review.js";
 import { runBrainstorm } from "./brainstorm.js";
-import { applyUnknownUpdates, ensureUnknowns, foldUnknowns, formatUnknowns } from "./unknowns.js";
+import { applyUnknownUpdates, ensureUnknowns, foldUnknowns, formatUnknowns, readInventory, readUnknowns, seedUnknowns } from "./unknowns.js";
 import { PHASES, listPhases, orchestrateRun } from "./orchestrate.js";
 import { runStdioServer } from "./mcp/stdio.js";
 import { startToolWorker, TOOL_WORKER_FLAG } from "./mcp/offload.js";
 import { startHttpServer } from "./mcp/http.js";
+import { redactMessage, redactValue } from "./redact.js";
 import { VERSION } from "./types.js";
 import { shellArg } from "./shell.js";
-import type { Fidelity, Granularity, Level, Mode, Options, RenderResult } from "./types.js";
+import type { Fidelity, Granularity, Level, Mode, Options } from "./types.js";
 
 const HELP = `reconstruct v${VERSION}
 Analyze a repository and generate reconstruction PRDs to rebuild it from scratch.
@@ -71,7 +72,8 @@ Options:
   --list               --orchestrate: print the {"phases":[...]} readiness JSON, write nothing
   --batch-size <n>     --orchestrate: items per subagent (default: per-phase, see below)
   --max-verify <n>     --verify: cap the requirement↔evidence worklist (default: 60)
-  --force              Overwrite an --out tree that already holds ENRICHED prose
+  --force              Overwrite an --out tree that already holds ENRICHED prose, or
+                       files of the same names that reconstruct did not write
   --apply <path>       Apply an agent-filled verdicts/findings file (--verify/--review)
   --semantic           Fold VERIFY.json + REVIEW.json into --check (fail on unsupported reqs / blockers)
   --allow-unverified   With --check --semantic: downgrade a missing/unreadable ledger to a warning
@@ -83,7 +85,9 @@ Options:
                        for the standalone (no --repo) bundling post-step
   --features           Also write FEATURES.md (every feature PRD, nothing else)
   --specs              Also write SPECS.md (whole spec, source code stripped — implement from this)
-  --json               Print the inventory JSON only, write nothing
+  --json               Print the inventory JSON only, write nothing. With --check, --unknowns
+                       or --compare: print that result as JSON. Refused (exit 2) with the
+                       modes that write: --verify, --review, --brainstorm, --orchestrate
   -h, --help           Show this help
   -v, --version        Show version
 
@@ -172,9 +176,15 @@ Validation:
   --check, --verify and --review are mutually exclusive (run one at a time).
 `;
 
-function fail(message: string): never {
-  process.stderr.write(`reconstruct: ${message}\n`);
-  process.exit(1);
+// Everything the CLI prints about a repo or a tree goes through these three.
+const say = (text: string): void => void process.stdout.write(redactMessage(text));
+const sayJson = (value: unknown): void => void process.stdout.write(JSON.stringify(redactValue(value), null, 2) + "\n");
+const note = (text: string): void => void process.stderr.write(redactMessage(text));
+
+/** Exit 1 with a message, or `code` 2 for an option the chosen mode does not support. */
+function fail(message: string, code = 1): never {
+  note(`reconstruct: ${message}\n`);
+  process.exit(code);
 }
 
 /** The canonical path when it exists (symlinks such as macOS `/tmp` resolved), else the resolved path. */
@@ -483,6 +493,24 @@ export function parseArgs(argv: string[]): Options {
     const mode = check ? "--check" : verify ? "--verify" : review ? "--review" : unknowns ? "--unknowns" : brainstorm ? "--brainstorm" : "--orchestrate";
     fail(`--scratch, --merge, --summary, --features and --specs cannot be combined with ${mode} — it reads the tree and renders nothing`);
   }
+  // `--json` promises to print and write nothing. These modes exist to write (or
+  // to run something), and used to do it all the same.
+  const writes = verify
+    ? "--verify"
+    : review
+      ? "--review"
+      : brainstorm
+        ? "--brainstorm"
+        : orchestrate && !list
+          ? "--orchestrate"
+          : installRea
+            ? "--install-rea"
+            : mcp
+              ? "--mcp"
+              : "";
+  if (json && writes) {
+    fail(`--json prints and writes nothing, so it cannot be combined with ${writes} — drop --json (it goes with a run, --check, --unknowns or --compare)`, 2);
+  }
   if (raw.compare && (!raw.original || !raw.rebuilt)) fail("--compare requires --original and --rebuilt directories.");
   if (!raw.compare && (runTests || raw.original || raw.rebuilt)) fail("--run-tests, --original and --rebuilt require --compare.");
   if (yes && !installRea) fail("--yes only confirms --install-rea.");
@@ -628,11 +656,8 @@ async function main(): Promise<void> {
   if (opts.compare) {
     try {
       const result = compareBehavior(opts.compare, { originalDir: opts.original!, rebuiltDir: opts.rebuilt!, runTests: opts.runTests });
-      process.stdout.write(
-        opts.json
-          ? JSON.stringify(result, null, 2) + "\n"
-          : `${result.scope}\n${result.cases.map((c) => `${c.id}: ${c.status}${c.reason ? ` — ${c.reason}` : ""}`).join("\n")}\n`,
-      );
+      if (opts.json) sayJson(redactObservations(result));
+      else say(`${result.scope}\n${result.cases.map((c) => `${c.id}: ${c.status}${c.reason ? ` — ${c.reason}` : ""}`).join("\n")}\n`);
       if (!result.ok) process.exit(1);
       return;
     } catch (e) {
@@ -645,13 +670,13 @@ async function main(): Promise<void> {
     try {
       if (opts.apply) {
         const r = applyVerdicts(opts.out, resolve(opts.apply));
-        process.stdout.write(formatVerifyReport(r) + "\n");
+        say(formatVerifyReport(r) + "\n");
         if (!r.ok) process.exit(1);
         return;
       }
       const wl = runVerify(opts.out, { ...(opts.maxVerify !== undefined ? { maxVerify: opts.maxVerify } : {}) });
       const { total, kept, capped } = wl.coverage;
-      process.stderr.write(
+      note(
         `reconstruct: ${kept} requirement↔evidence pair(s) → ${opts.out}/VERIFY.md & VERIFY.todo.json\n` +
           // Never let a capped worklist read as full coverage.
           (capped
@@ -670,13 +695,13 @@ async function main(): Promise<void> {
     try {
       if (opts.apply) {
         const r = applyFindings(opts.out, resolve(opts.apply));
-        process.stdout.write(formatReviewReport(r) + "\n");
+        say(formatReviewReport(r) + "\n");
         if (!r.ok) process.exit(1);
         return;
       }
       const wl = runReview(opts.out);
       const due = wl.units.filter((u) => u.needsReview).length;
-      process.stderr.write(
+      note(
         `reconstruct: review round ${wl.round} — ${due}/${wl.units.length} unit(s) to review → ${opts.out}/REVIEW.md & REVIEW.todo.json\n` +
           `  review each flagged unit (+ verify each blocker), save findings.json, then: node scripts/analyze.mjs --review --apply findings.json --out ${shellArg(opts.out)}\n`,
       );
@@ -690,8 +715,13 @@ async function main(): Promise<void> {
   // or apply recorded updates. Exits 1 while a blocker is unsettled.
   if (opts.unknowns) {
     try {
-      const ledger = opts.apply ? applyUnknownUpdates(opts.out, JSON.parse(readFileSync(resolve(opts.apply), "utf8"))) : ensureUnknowns(opts.out);
-      process.stdout.write((opts.json ? JSON.stringify(ledger, null, 2) : formatUnknowns(ledger)) + "\n");
+      const ledger = opts.apply
+        ? applyUnknownUpdates(opts.out, JSON.parse(readFileSync(resolve(opts.apply), "utf8")))
+        : opts.json // `--json` writes nothing: an absent ledger is seeded in memory
+          ? (readUnknowns(opts.out) ?? seedUnknowns(readInventory(opts.out)))
+          : ensureUnknowns(opts.out);
+      if (opts.json) sayJson(ledger);
+      else say(formatUnknowns(ledger) + "\n");
       const gate = { errors: [] as string[], warnings: [] as string[] };
       foldUnknowns(opts.out, gate);
       if (gate.errors.length) process.exit(1);
@@ -723,7 +753,7 @@ async function main(): Promise<void> {
           const target = spawnTarget(command);
           return spawnSync(target.command, args, { stdio: "inherit", shell: target.shell }).status ?? 1;
         },
-        log: (line) => process.stderr.write(`${line}\n`),
+        log: (line) => note(`${line}\n`),
       },
     );
     return;
@@ -767,8 +797,8 @@ async function main(): Promise<void> {
     // stderr, not stdout: an HTTP server's stdout is not a protocol stream, but
     // keeping the two transports identical here means no one has to remember
     // which is which.
-    process.stderr.write(`reconstruct: MCP server listening on ${running.url}\n`);
-    process.stderr.write(
+    note(`reconstruct: MCP server listening on ${running.url}\n`);
+    note(
       `  connect: ${running.url}\n` +
         `    Claude Code: claude mcp add --transport http reconstruct ${running.url}\n` +
         `    Codex:       codex mcp add reconstruct --url ${running.url}\n` +
@@ -786,8 +816,13 @@ async function main(): Promise<void> {
   // Divergent-phase scaffold: write BRAINSTORM.md (seeded if --out already has a
   // reconstruction) for the agent to fill, then gate with --check.
   if (opts.brainstorm) {
-    const r = runBrainstorm(opts.out);
-    process.stderr.write(
+    let r: ReturnType<typeof runBrainstorm>;
+    try {
+      r = runBrainstorm(opts.out);
+    } catch (e) {
+      fail((e as Error).message);
+    }
+    note(
       `reconstruct: ${r.created ? "wrote" : "kept existing"} ${r.relPath}${r.seeded ? " (seeded from the recovered surface)" : " (blank scaffold)"} → ${opts.out}\n` +
         `  fill in the concepts + chosen direction, then gate it: node scripts/analyze.mjs --check --out ${shellArg(opts.out)}\n`,
     );
@@ -801,26 +836,31 @@ async function main(): Promise<void> {
     const engineAbs = realpathSync(fileURLToPath(import.meta.url));
     if (opts.list) {
       if (!existsSync(opts.out)) {
-        process.stderr.write(`reconstruct --orchestrate: out dir not found: ${opts.out}\n`);
+        note(`reconstruct --orchestrate: out dir not found: ${opts.out}\n`);
         process.exit(2);
       }
-      process.stdout.write(JSON.stringify({ phases: listPhases(opts.out, engineAbs, opts.batchSize) }, null, 2) + "\n");
+      sayJson({ phases: listPhases(opts.out, engineAbs, opts.batchSize) });
       return;
     }
-    const res = orchestrateRun(opts.out, engineAbs, {
-      phase: opts.phase || undefined,
-      eco: opts.eco,
-      ...(opts.batchSize !== undefined ? { batchSize: opts.batchSize } : {}),
-    });
+    let res: ReturnType<typeof orchestrateRun>;
+    try {
+      res = orchestrateRun(opts.out, engineAbs, {
+        phase: opts.phase || undefined,
+        eco: opts.eco,
+        ...(opts.batchSize !== undefined ? { batchSize: opts.batchSize } : {}),
+      });
+    } catch (e) {
+      fail((e as Error).message);
+    }
     if (res.exitCode !== 0) {
-      for (const e of res.errors) process.stderr.write(`reconstruct --orchestrate: ${e}\n`);
+      for (const e of res.errors) note(`reconstruct --orchestrate: ${e}\n`);
       process.exit(res.exitCode);
     }
-    process.stdout.write(`reconstruct --orchestrate: generated\n${res.written.map((w) => `  ${w}`).join("\n")}\n`);
-    for (const n of res.notices) process.stderr.write(`reconstruct --orchestrate: note — ${n}\n`);
+    say(`reconstruct --orchestrate: generated\n${res.written.map((w) => `  ${w}`).join("\n")}\n`);
+    for (const n of res.notices) note(`reconstruct --orchestrate: note — ${n}\n`);
     const workflows = res.written.filter((w) => w.endsWith(".workflow.mjs"));
     if (workflows.length) {
-      process.stdout.write(
+      say(
         `\nAny host with subagents: dispatch the generated orchestration/agents/*.md contracts with native subagents.\n` +
           `No subagents: rerun with --eco and follow orchestration/RUNBOOK.md.\n` +
           `Optional — Claude Code: launch a workflow with the Workflow tool for one-call parallel fan-out:\n` +
@@ -828,11 +868,11 @@ async function main(): Promise<void> {
           `Then fold the returned fragments in yourself (single serial reducer) and run the fold command shown at the end of each workflow.\n`,
       );
     } else {
-      process.stdout.write(`Follow ${join(opts.out, "orchestration", "RUNBOOK.md")} sequentially (the eco path).\n`);
+      say(`Follow ${join(opts.out, "orchestration", "RUNBOOK.md")} sequentially (the eco path).\n`);
     }
     // Surface the valid phase names once, so a scripted caller can discover them without --help.
     if (!opts.phase && workflows.length === 0 && !opts.eco) {
-      process.stderr.write(`reconstruct --orchestrate: no ready phase — phases are ${PHASES.join(", ")} (see --list).\n`);
+      note(`reconstruct --orchestrate: no ready phase — phases are ${PHASES.join(", ")} (see --list).\n`);
     }
     return;
   }
@@ -844,11 +884,8 @@ async function main(): Promise<void> {
       foldSemantic(opts.out, result, { allowUnverified: opts.allowUnverified });
       foldReview(opts.out, result, { allowUnverified: opts.allowUnverified });
     }
-    process.stdout.write(
-      opts.json
-        ? JSON.stringify({ out: opts.out, ok: result.errors.length === 0, findings: checkFindings(result) }, null, 2) + "\n"
-        : formatCheckReport(result, opts.out) + "\n",
-    );
+    if (opts.json) sayJson({ out: opts.out, ok: result.errors.length === 0, findings: checkFindings(result) });
+    else say(formatCheckReport(result, opts.out) + "\n");
     if (result.errors.length) process.exit(1);
     return;
   }
@@ -871,15 +908,20 @@ async function main(): Promise<void> {
     const inv = planToInventory(plan, effOpts);
 
     if (effOpts.json) {
-      process.stdout.write(JSON.stringify(inv, null, 2) + "\n");
+      sayJson(inv);
       return;
     }
 
     guardEnrichedOutput(effOpts);
-    const result = render(inv, effOpts);
-    const pruneLine = formatPruneReport(writeOutput(result, effOpts));
-    // CONTEXT.md + ADRs: write only if absent so agent-authored versions win.
-    const docs = writeArtifactsIfAbsent(renderScratchDocs(plan), effOpts.out);
+    let pruneLine: string | undefined;
+    let docs: string[];
+    try {
+      pruneLine = formatPruneReport(writeOutput(render(inv, effOpts), effOpts));
+      // CONTEXT.md + ADRs: write only if absent so agent-authored versions win.
+      docs = writeArtifactsIfAbsent(renderScratchDocs(plan), effOpts.out);
+    } catch (e) {
+      fail((e as Error).message);
+    }
     const adrCount = docs.filter((p) => p.startsWith("docs/adr/")).length;
 
     const lines = [
@@ -898,25 +940,23 @@ async function main(): Promise<void> {
       `  output:   ${effOpts.out}`,
       `  next:     read ${join(effOpts.out, "SUMMARY.md")} to orient, then ${join(effOpts.out, effOpts.merge ? "RECONSTRUCTION.md" : "REBUILD.md")}`,
     ];
-    process.stderr.write(lines.join("\n") + "\n");
+    note(lines.join("\n") + "\n");
     return;
   }
 
   if (opts.standalone) {
-    let result: RenderResult;
     try {
-      result = bundleExisting(opts);
+      writeOutput(bundleExisting(opts), opts);
     } catch (e) {
       fail((e as Error).message);
     }
-    writeOutput(result, opts);
     const made = [
       ...(opts.summary ? ["SUMMARY.md"] : []),
       ...(opts.features ? ["FEATURES.md"] : []),
       ...(opts.specs ? ["SPECS.md"] : []),
       ...(opts.merge ? ["RECONSTRUCTION.md"] : []),
     ];
-    process.stderr.write(`reconstruct: bundled ${made.join(" + ")} into ${opts.out}\n`);
+    note(`reconstruct: bundled ${made.join(" + ")} into ${opts.out}\n`);
     return;
   }
 
@@ -928,7 +968,7 @@ async function main(): Promise<void> {
   }
 
   if (opts.json) {
-    process.stdout.write(JSON.stringify(inv, null, 2) + "\n");
+    process.stdout.write(JSON.stringify(inv, null, 2) + "\n"); // already redacted by analyze()
     return;
   }
 
@@ -997,7 +1037,7 @@ async function main(): Promise<void> {
     // tokens (inventory.json carries one entry per analyzed file).
     `  next:     read ${join(opts.out, "SUMMARY.md")} to orient, then ${join(opts.out, opts.merge ? "RECONSTRUCTION.md" : "REBUILD.md")}`,
   ];
-  process.stderr.write(lines.join("\n") + "\n");
+  note(lines.join("\n") + "\n");
 }
 
 // Only run when invoked directly (node scripts/analyze.mjs), not when imported
@@ -1024,7 +1064,6 @@ if (!isMainThread && (workerData as Record<string, unknown> | null)?.[TOOL_WORKE
   startToolWorker();
 } else if (isMainThread && isInvokedDirectly()) {
   main().catch((e) => {
-    process.stderr.write(`reconstruct: ${(e as Error).message}\n`);
-    process.exit(1);
+    fail((e as Error).message);
   });
 }

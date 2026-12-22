@@ -29,7 +29,7 @@ For each feature, in order:
   value replaced by its env-var name or a placeholder (`${STRIPE_SECRET_KEY}`, `<api-key>`).
   Never copy, print or commit a secret value found in `data/config/`, `source/` or anywhere in
   the original: the engine blanks live dotenv values and replaces recognized secrets elsewhere
-  (private keys, known token formats, URL passwords, string values of secret-named keys) with
+  (private keys, known token formats, URL credentials, values of secret-named keys) with
   `REDACTED`, but an unrecognized one can still be copied as is. A `REDACTED` value marks a secret
   to supply, not a literal to reproduce. The person running the rebuild supplies real values
   through their environment.

@@ -19,11 +19,14 @@ const REQUIRED_DOCS = ["REBUILD.md", "00-overview/PRD.md", "architecture/ARCHITE
 /** The spine every feature PRD must keep after enrichment. */
 const FEATURE_SPINE = ["## Functional requirements", "## Acceptance criteria", "## Definition of done"];
 
-// Directories that hold copied ground truth or original source — never scanned
-// for scaffolding, since they legitimately contain arbitrary text. `orchestration`
-// holds the artifacts `--orchestrate` emits (contracts, runbook, subagent scratch),
-// regenerated deterministically from the worklists — harness plumbing, not spec prose.
-const SKIP_DIRS = new Set(["data", "source", "node_modules", ".git", "orchestration"]);
+// Top-level directories that hold copied ground truth or original source — never
+// scanned for scaffolding, since they legitimately contain arbitrary text.
+// `orchestration` holds the artifacts `--orchestrate` emits (contracts, runbook,
+// subagent scratch), regenerated deterministically from the worklists — harness
+// plumbing, not spec prose. Deeper down the same names are features: a
+// `features/data/` PRD is spec like any other.
+const SKIP_ROOT_DIRS = new Set(["data", "source", "orchestration"]);
+const SKIP_DIRS = new Set(["node_modules", ".git"]);
 
 interface Doc {
   rel: string;
@@ -49,7 +52,7 @@ function collectMarkdown(dir: string, base = dir): Doc[] {
     if (st.isDirectory()) {
       // A symlinked directory is never descended: a link back up the tree
       // would recurse forever, and one pointing outside isn't the tree.
-      if (SKIP_DIRS.has(name) || lstatSync(full).isSymbolicLink()) continue;
+      if (SKIP_DIRS.has(name) || (dir === base && SKIP_ROOT_DIRS.has(name)) || lstatSync(full).isSymbolicLink()) continue;
       out.push(...collectMarkdown(full, base));
     } else if (name.endsWith(".md")) {
       out.push({ rel: relative(base, full).split("\\").join("/"), content: readFileSync(full, "utf8") });
@@ -210,7 +213,7 @@ export function checkOutput(outDir: string, opts: { repo?: string } = {}): Check
     if (lines.length) {
       const first = (lines[0] as string).slice(0, 80);
       warnings.push(
-        `features/${u.slug}/PRD.md: ${lines.length} line(s) under the requirement headings are not list items, so --verify never offers them (first: ${first})`,
+        `features/${u.slug}/PRD.md: ${lines.length} line(s) under the requirement headings are not list items of at least two words, so --verify never offers them (first: ${first})`,
       );
     }
   }
@@ -393,7 +396,10 @@ function brokenLinks(outDir: string, docs: Doc[]): string[] {
 /** Worklists and bundles repeat the PRDs: a bad citation is reported where it is written. */
 const DERIVED_DOCS = new Set(["VERIFY.md", "REVIEW.md", "SUMMARY.md", "RECONSTRUCTION.md", "FEATURES.md", "SPECS.md"]);
 
-const CITATION_RE = /(?<![\w/.:@-])([\w@.$()[\]{}+~-]+(?:\/[\w@.$()[\]{}+~-]+)*\.([A-Za-z]\w{0,9})):(\d+)(?:[-–](\d+))?(?![\w.])/g;
+// The number may be followed by punctuation (`x.ts:9.`, `_x.ts:9_`) but not by
+// more of the number or a word (`x.ts:9.5`, `x.ts:9px`).
+const CITATION_RE =
+  /(?<![\p{L}\p{M}\p{N}_/.:@-])([\p{L}\p{M}\p{N}_@.$()[\]{}+~-]+(?:\/[\p{L}\p{M}\p{N}_@.$()[\]{}+~-]+)*\.([A-Za-z][A-Za-z0-9_]{0,9})):(\d+)(?:[-–](\d+))?(?!_*[\p{L}\p{N}]|\.\d)/gu;
 
 /**
  * `path:line` citations that cannot be right: a line past the end of a file the
@@ -420,7 +426,9 @@ function badCitations(docs: Doc[], files: Inventory["files"]): CheckResult {
       .join("\n");
     for (const m of prose.matchAll(CITATION_RE)) {
       if (!exts.has(`.${(m[2] as string).toLowerCase()}`)) continue;
-      const path = (m[1] as string).replace(/^[([{]+(?=[\w@.])/, "").replace(/^\.\//, "");
+      const opened = (m[1] as string).replace(/^[([{]+(?=[\p{L}\p{N}_@.])/u, "").replace(/^\.\//, "");
+      // `_x.ts:9_` is an emphasised `x.ts:9`, unless the repo has a `_x.ts`.
+      const path = !opened.startsWith("_") || files.some((f) => f.path === opened || f.path.endsWith(`/${opened}`)) ? opened : opened.replace(/^_+/, "");
       const copy = /(?:^|\/)(?:source|data)\//.test(path);
       const same = byName.get(posix.basename(path)) ?? [];
       const exact = same.filter((f) => f.path === path || (copy && path.endsWith(`/${f.path}`)));
@@ -567,7 +575,7 @@ const FINDING_RULES: [RegExp, string, string][] = [
   [/: cites \S+, a file the analyzer did not see/, "RC063_UNKNOWN_FILE", "Cite a path of the analyzed repo, or drop the citation."],
   [/: no such document —/, "RC002_FEATURE_WITHOUT_PRD", "Restore the PRD, or make sure the merged/renamed one covers the feature's source files."],
   [
-    /are not list items, so --verify|state requirements the gate cannot verify/,
+    /so --verify never offers them|state requirements the gate cannot verify/,
     "RC032_UNVERIFIABLE_REQUIREMENT",
     "Write each requirement as a list item under its heading, then re-run --verify.",
   ],
