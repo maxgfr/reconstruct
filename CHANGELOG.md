@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [2.29.33](https://github.com/maxgfr/reconstruct/compare/v2.29.32...v2.29.33) (2026-12-22)
+
+
+### Bug Fixes
+
+* gate every PRD on disk and every line it cites ([5108215](https://github.com/maxgfr/reconstruct/commit/510821562c4fb198524d5ffc3cace97fa235e12b))
+* quote paths in every printed command ([75ab59b](https://github.com/maxgfr/reconstruct/commit/75ab59bdf18c6ac681ed235702daf32eeead3379))
+
 ## [2.29.32](https://github.com/maxgfr/reconstruct/compare/v2.29.31...v2.29.32) (2026-12-21)
 
 
