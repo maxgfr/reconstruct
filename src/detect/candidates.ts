@@ -166,6 +166,8 @@ const DS_STYLE_EXTS = new Set([".css", ".scss", ".sass", ".less", ".styl", ".pcs
 // `@theme` block, or a `@layer base` token layer.
 const DS_CSS_RE = /--[\w-]+\s*:|@theme\b|@layer\s+base\b|:root\s*\{/;
 
+const DS_TOKEN_RE = /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|oklch)a?\(|\b\d*\.?\d+(?:px|rem|em)\b|colou?r|spacing|font|radi(?:us|i)|shadow|typography|palette/i;
+
 // Files larger than this are not content-scanned (path heuristics still apply) —
 // a hard guard against pathological inputs and wasted I/O on huge generated files.
 const MAX_CONTENT_SCAN_BYTES = 2_000_000;
@@ -216,7 +218,9 @@ export function detectCandidates(repo: string, files: FileInfo[], stack: StackIn
     if (inDir(lower, API_DIRS)) apiCandidates.add(p);
     if (f.category === "schema" || ext === ".prisma") schemaCandidates.add(p);
     if (inDir(lower, SCHEMA_DIRS)) schemaCandidates.add(p);
-    if (DS_FILE_NAMES.has(base)) designSystemCandidates.add(p);
+    // `tokens.js` is as often the auth-token module of an API as a design file:
+    // it counts only when it holds something visual.
+    if (DS_FILE_NAMES.has(base) && (!/^tokens\.(?:[jt]s|json)$/.test(base) || DS_TOKEN_RE.test(safeRead(repo, p)))) designSystemCandidates.add(p);
 
     // --- design-system stylesheet scan (CSS is not in CONTENT_SCAN_EXTS) ---
     if (DS_STYLE_EXTS.has(ext) && f.size <= MAX_CONTENT_SCAN_BYTES) {

@@ -5,6 +5,8 @@ import { fencedLines, isSectionHeading } from "./prd/markdown.js";
 import { foldUnknowns } from "./unknowns.js";
 import { hasUI } from "./design.js";
 import type { Inventory } from "./types.js";
+import { prdUnits } from "./units.js";
+import { unverifiableLines } from "./verify.js";
 
 export interface CheckResult {
   errors: string[];
@@ -185,10 +187,41 @@ export function checkOutput(outDir: string, opts: { repo?: string } = {}): Check
   // 3b. Link integrity (warning): every relative link resolves inside the tree.
   warnings.push(...brokenLinks(outDir, docs));
 
+  // 3b'. Source citations: a `path:line` the original never had is a fabricated
+  //      reference, wherever the PRD writes it. Needs the walked files, so the
+  //      greenfield path (no source) has nothing to compare against.
+  if (inv.files?.length) {
+    const cited = badCitations(docs, inv.files);
+    errors.push(...cited.errors);
+    warnings.push(...cited.warnings);
+  }
+
+  // 3b''. PRD coverage: a feature whose PRD is gone, and requirements written
+  //       where `--verify` does not look.
+  const units = prdUnits(outDir, inv);
+  const present = new Set(units.map((u) => u.slug));
+  for (const f of inv.features ?? []) {
+    if (typeof f?.slug === "string" && !present.has(f.slug)) {
+      warnings.push(`features/${f.slug}/PRD.md: no such document — if the feature was merged or renamed, check that another PRD covers its source files`);
+    }
+  }
+  for (const u of units) {
+    const lines = unverifiableLines(u.prd);
+    if (lines.length) {
+      const first = (lines[0] as string).slice(0, 80);
+      warnings.push(
+        `features/${u.slug}/PRD.md: ${lines.length} line(s) under the requirement headings are not list items, so --verify never offers them (first: ${first})`,
+      );
+    }
+  }
+
   // 3c. Evidence freshness (warning, only when the original repo is named): a
   //     cited file whose content hash moved means the PRD describes code that
   //     no longer exists in that form.
-  if (opts.repo && inv.evidence?.length) {
+  if (opts.repo && !isDirectory(opts.repo)) {
+    // A mistyped path used to read as "every cited file is gone".
+    errors.push(`--repo is not a directory: ${opts.repo} — evidence freshness was not checked`);
+  } else if (opts.repo && inv.evidence?.length) {
     const repo = opts.repo;
     const cache = new Map<string, string | null>();
     const hashOf = (file: string): string | null => {
@@ -283,6 +316,14 @@ export function checkOutput(outDir: string, opts: { repo?: string } = {}): Check
   return result;
 }
 
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /** Whether a doc documents a token — as a word, not an incidental substring. */
 function documents(doc: string, token: string): boolean {
   // `Item` must not pass because `OrderItem` is documented.
@@ -347,6 +388,56 @@ function brokenLinks(outDir: string, docs: Doc[]): string[] {
     }
   }
   return out;
+}
+
+/** Worklists and bundles repeat the PRDs: a bad citation is reported where it is written. */
+const DERIVED_DOCS = new Set(["VERIFY.md", "REVIEW.md", "SUMMARY.md", "RECONSTRUCTION.md", "FEATURES.md", "SPECS.md"]);
+
+const CITATION_RE = /(?<![\w/.:@-])([\w@.$()[\]{}+~-]+(?:\/[\w@.$()[\]{}+~-]+)*\.([A-Za-z]\w{0,9})):(\d+)(?:[-–](\d+))?(?![\w.])/g;
+
+/**
+ * `path:line` citations that cannot be right: a line past the end of a file the
+ * inventory measured (error), or a path no analyzed file answers to (warning,
+ * since a walk may have excluded it). A citation may name the copy under
+ * `source/`; one that shortens the path only warns, because it may mean a file
+ * that was excluded. Only extensions the repo really has are read as files:
+ * `example.com:8080` is a host.
+ */
+function badCitations(docs: Doc[], files: Inventory["files"]): CheckResult {
+  const errors = new Set<string>();
+  const warnings = new Set<string>();
+  const byName = new Map<string, Inventory["files"]>();
+  for (const f of files) {
+    const name = posix.basename(f.path);
+    byName.set(name, [...(byName.get(name) ?? []), f]);
+  }
+  const exts = new Set(files.map((f) => f.ext.toLowerCase()));
+  for (const d of docs) {
+    if (DERIVED_DOCS.has(d.rel)) continue;
+    const prose = fencedLines(d.content)
+      .filter((l) => !l.code)
+      .map((l) => l.line)
+      .join("\n");
+    for (const m of prose.matchAll(CITATION_RE)) {
+      if (!exts.has(`.${(m[2] as string).toLowerCase()}`)) continue;
+      const path = (m[1] as string).replace(/^[([{]+(?=[\w@.])/, "").replace(/^\.\//, "");
+      const copy = /(?:^|\/)(?:source|data)\//.test(path);
+      const same = byName.get(posix.basename(path)) ?? [];
+      const exact = same.filter((f) => f.path === path || (copy && path.endsWith(`/${f.path}`)));
+      const named = exact.length ? exact : same.filter((f) => f.path.endsWith(`/${path}`));
+      const ref = m[4] ? `${path}:${m[3]}-${m[4]}` : `${path}:${m[3]}`;
+      if (!named.length) {
+        warnings.add(`${d.rel}: cites ${ref}, a file the analyzer did not see — check the path`);
+        continue;
+      }
+      const from = Number(m[3]);
+      const to = Math.max(from, Number(m[4] ?? 0));
+      // An unmeasured file (0 lines: binary or oversized) cannot disprove a line.
+      if (named.some((f) => !f.lines || (from > 0 && to <= f.lines))) continue;
+      (exact.length ? errors : warnings).add(`${d.rel}: cites ${ref}, but the file has ${Math.max(...named.map((f) => f.lines))} line(s)`);
+    }
+  }
+  return { errors: [...errors], warnings: [...warnings] };
 }
 
 /**
@@ -472,6 +563,15 @@ const FINDING_RULES: [RegExp, string, string][] = [
   [/no inventory\.json|inventory\.json is not valid JSON/, "RC000_NO_TREE", "Run the analyzer to scaffold a tree, then enrich it."],
   // Path-prefixed findings first: their message names a document, which a
   // broad pattern below (DESIGN-SYSTEM.md, VERIFY.json…) would otherwise claim.
+  [/: cites \S+, but the file has/, "RC062_WRONG_LINE", "Open the cited file and cite the line that really shows the claim."],
+  [/: cites \S+, a file the analyzer did not see/, "RC063_UNKNOWN_FILE", "Cite a path of the analyzed repo, or drop the citation."],
+  [/: no such document —/, "RC002_FEATURE_WITHOUT_PRD", "Restore the PRD, or make sure the merged/renamed one covers the feature's source files."],
+  [
+    /are not list items, so --verify|state requirements the gate cannot verify/,
+    "RC032_UNVERIFIABLE_REQUIREMENT",
+    "Write each requirement as a list item under its heading, then re-run --verify.",
+  ],
+  [/^--repo is not a directory/, "RC003_NO_REPO", "Pass the path of the analyzed repository."],
   [/: broken link →/, "RC060_BROKEN_LINK", "Point the link at a file that exists in the tree, or remove it."],
   [/^stale evidence/, "RC061_STALE_EVIDENCE", "Re-run the analyzer against the current repo, then re-verify the affected requirements."],
   [/^UNKNOWNS\.json: blocker /, "RC070_OPEN_BLOCKER_UNKNOWN", "Settle the blocker with reconstruct_unknowns / --unknowns --apply, citing evidence."],

@@ -33,8 +33,9 @@ stays with you.
 
 ## A — what becomes a "claim"
 
-The engine harvests requirements from **list items** under exactly two headings of each
-`features/<slug>/PRD.md`:
+The engine harvests requirements from **list items** under exactly two headings of every
+`features/<slug>/PRD.md` on disk, including the ones you split out or renamed and the inventory
+does not know:
 
 - `## Functional requirements`
 - `## Acceptance criteria`
@@ -44,9 +45,15 @@ two meaningful words. Nothing else in the PRD is harvested — a requirement bur
 paragraph under `## Context & goal` **is never verified**. That is a reason to keep real
 requirements in those two numbered lists, not to work around the gate.
 
+A paragraph or a table row under one of those two headings is not harvested either: `--check`
+warns about it (`RC032_UNVERIFIABLE_REQUIREMENT`), and `--check --semantic` fails when a PRD
+offers nothing else.
+
 Each claim is paired with the feature's captured **evidence** — its `files`, `routes`,
 `interfaces` and `entities` from `inventory.json` — by keyword overlap. The best match becomes
-`evidenceRef`, and a `digest` shows you what was matched.
+`evidenceRef`, and a `digest` shows you what was matched. A PRD with no inventory feature behind
+it is matched against the whole capture; when nothing matches, a `supported` verdict needs an
+`evidenceRef` you cite yourself.
 
 ## ⚠ The worklist is capped — coverage is partial by default
 

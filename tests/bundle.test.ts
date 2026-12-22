@@ -310,7 +310,8 @@ describe("mergeFeatures", () => {
   });
 
   it("handles a tree with no features gracefully", () => {
-    const empty = mergeFeatures(sampleArtifacts(), makeInv({ features: [] }), makeOpts());
+    const noPrds = sampleArtifacts().filter((a) => !a.relPath.startsWith("features/"));
+    const empty = mergeFeatures(noPrds, makeInv({ features: [] }), makeOpts());
     expect(empty).toMatch(/No features detected/i);
   });
 });

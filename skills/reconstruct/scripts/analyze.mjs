@@ -2,11 +2,11 @@
 
 // src/cli.ts
 import { spawnSync as spawnSync3 } from "child_process";
-import { resolve as resolve19, join as join55 } from "path";
+import { resolve as resolve19, join as join56 } from "path";
 import { createInterface as createInterface2 } from "readline";
 import { isMainThread, workerData } from "worker_threads";
 import { pathToFileURL as pathToFileURL4, fileURLToPath as fileURLToPath5 } from "url";
-import { existsSync as existsSync25, readFileSync as readFileSync39, statSync as statSync23, realpathSync as realpathSync11 } from "fs";
+import { existsSync as existsSync25, readFileSync as readFileSync40, statSync as statSync23, realpathSync as realpathSync11 } from "fs";
 
 // src/behavior.ts
 import { spawnSync } from "child_process";
@@ -31252,6 +31252,7 @@ var DS_FILE_NAMES = /* @__PURE__ */ new Set([
 ]);
 var DS_STYLE_EXTS = /* @__PURE__ */ new Set([".css", ".scss", ".sass", ".less", ".styl", ".pcss"]);
 var DS_CSS_RE = /--[\w-]+\s*:|@theme\b|@layer\s+base\b|:root\s*\{/;
+var DS_TOKEN_RE = /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|oklch)a?\(|\b\d*\.?\d+(?:px|rem|em)\b|colou?r|spacing|font|radi(?:us|i)|shadow|typography|palette/i;
 var MAX_CONTENT_SCAN_BYTES = 2e6;
 function segmentsOf(path) {
   return path.toLowerCase().split("/");
@@ -31290,7 +31291,7 @@ function detectCandidates(repo, files, stack) {
     if (inDir(lower, API_DIRS)) apiCandidates.add(p);
     if (f.category === "schema" || ext === ".prisma") schemaCandidates.add(p);
     if (inDir(lower, SCHEMA_DIRS2)) schemaCandidates.add(p);
-    if (DS_FILE_NAMES.has(base)) designSystemCandidates.add(p);
+    if (DS_FILE_NAMES.has(base) && (!/^tokens\.(?:[jt]s|json)$/.test(base) || DS_TOKEN_RE.test(safeRead2(repo, p)))) designSystemCandidates.add(p);
     if (DS_STYLE_EXTS.has(ext) && f.size <= MAX_CONTENT_SCAN_BYTES) {
       const css = safeRead2(repo, p);
       if (css && DS_CSS_RE.test(css)) designSystemCandidates.add(p);
@@ -32646,6 +32647,17 @@ var LITERAL_ARRAY_RE = /^\[\s*(["'`])[^"'`]*\1\s*(?:,\s*(["'`])[^"'`]*\2\s*)*,?\
 function localVars(src, re) {
   return new Set([...src.matchAll(re)].map((m) => m[1]));
 }
+var NAME_OR_PROP_RE = /^(?:(\w+)\s*\.\s*)?(\w+)$/;
+function tableMounts(src, pathArg2, routerArg) {
+  const p = NAME_OR_PROP_RE.exec(pathArg2);
+  const r = NAME_OR_PROP_RE.exec(routerArg);
+  if (!p || !r || p[1] !== r[1] || p[2] === r[2]) return [];
+  const path = String.raw`\b${p[2]}\s*:\s*(?<q>["'\`])(?<prefix>/[^"'\`]*)\k<q>`;
+  const router = String.raw`\b${r[2]}\s*:\s*(?<router>\w+)`;
+  return [`${path}[^{}]*?,\\s*${router}`, `${router}\\s*,[^{}]*?${path}`].flatMap(
+    (re) => [...src.matchAll(new RegExp(re, "g"))].map((m) => ({ prefix: m.groups?.prefix ?? "", router: m.groups?.router ?? "" }))
+  );
+}
 function isRoutePath(p) {
   return p.startsWith("/") || p === "*";
 }
@@ -32672,7 +32684,7 @@ var expressAdapter = {
         const literal2 = stringValue(first, consts);
         const list = literal2 === void 0 && LITERAL_ARRAY_RE.test(first);
         const prefixes = literal2 !== void 0 ? [literal2] : list ? [...first.matchAll(/(["'`])([^"'`]*)\1/g)].map((p) => p[2]) : [""];
-        for (const arg of literal2 !== void 0 || list ? call2.args.slice(1) : call2.args) {
+        const mountAt = (arg, at) => {
           const imported = argumentBinding(arg, bindings);
           let target = null;
           if (imported) {
@@ -32680,8 +32692,13 @@ var expressAdapter = {
             if (target && imported.exported !== DEFAULT_EXPORT && instancesByFile.get(target)?.has(imported.exported))
               target = `${target}::${imported.exported}`;
           } else if (instances.has(arg)) target = `${path}::${arg}`;
-          if (target) for (const prefix of prefixes) uses.push({ file: path, receiver: m[1], prefix, target });
-        }
+          if (target) for (const prefix of at) uses.push({ file: path, receiver: m[1], prefix, target });
+          return target !== null;
+        };
+        let mounted = false;
+        for (const arg of literal2 !== void 0 || list ? call2.args.slice(1) : call2.args) mounted = mountAt(arg, prefixes) || mounted;
+        if (!mounted && literal2 === void 0 && !list && call2.args.length > 1)
+          for (const row of tableMounts(src, first, call2.args[call2.args.length - 1] ?? "")) mountAt(row.router, [row.prefix]);
       }
     }
     const localTargets = new Set(uses.map((u) => u.target).filter((t) => t.includes("::")));
@@ -36091,6 +36108,11 @@ function mergeFeatures(artifacts, inv, opts) {
     const relPath = `features/${f.slug}/PRD.md`;
     if (have2.has(relPath)) sections.push({ relPath, title: f.name, anchor: `feature-${f.slug}` });
   }
+  const listed2 = new Set(sections.map((s) => s.relPath));
+  for (const relPath of [...have2].filter((p) => /^features\/.+\/PRD\.md$/.test(p) && !listed2.has(p)).sort()) {
+    const slug2 = relPath.slice("features/".length, -"/PRD.md".length);
+    sections.push({ relPath, title: slug2, anchor: `feature-${slugify3(slug2)}` });
+  }
   const parts2 = [];
   parts2.push(`# ${inv.repoName} \u2014 Features`);
   parts2.push("");
@@ -36840,17 +36862,52 @@ ${body2}
 }
 
 // src/check.ts
-import { existsSync as existsSync20, lstatSync as lstatSync5, readFileSync as readFileSync33, readdirSync as readdirSync8, statSync as statSync19 } from "fs";
-import { join as join47, posix as posix11, relative as relative13 } from "path";
+import { existsSync as existsSync20, lstatSync as lstatSync5, readFileSync as readFileSync34, readdirSync as readdirSync9, statSync as statSync19 } from "fs";
+import { join as join48, posix as posix11, relative as relative13 } from "path";
 
 // src/unknowns.ts
-import { existsSync as existsSync19, readFileSync as readFileSync32, writeFileSync as writeFileSync10 } from "fs";
-import { join as join46 } from "path";
+import { existsSync as existsSync19, readFileSync as readFileSync33, writeFileSync as writeFileSync10 } from "fs";
+import { join as join47 } from "path";
 
 // src/verify.ts
 import { createHash as createHash8 } from "crypto";
-import { existsSync as existsSync18, readFileSync as readFileSync31, writeFileSync as writeFileSync9 } from "fs";
+import { existsSync as existsSync18, readFileSync as readFileSync32, writeFileSync as writeFileSync9 } from "fs";
+import { join as join46 } from "path";
+
+// src/units.ts
+import { readdirSync as readdirSync8, readFileSync as readFileSync31 } from "fs";
 import { join as join45 } from "path";
+function prdSlugs(outDir) {
+  const out2 = [];
+  const visit = (rel2) => {
+    let entries;
+    try {
+      entries = readdirSync8(join45(outDir, "features", rel2), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.isDirectory()) visit(rel2 ? `${rel2}/${e.name}` : e.name);
+      else if (rel2 && e.name === "PRD.md") out2.push(rel2);
+    }
+  };
+  visit("");
+  return out2.sort();
+}
+function prdUnits(outDir, inv) {
+  const features = new Map((inv.features ?? []).map((f) => [f.slug, f]));
+  const units = [];
+  for (const slug2 of /* @__PURE__ */ new Set([...features.keys(), ...prdSlugs(outDir)])) {
+    try {
+      const feature = features.get(slug2);
+      units.push({ slug: slug2, prd: readFileSync31(join45(outDir, "features", slug2, "PRD.md"), "utf8"), ...feature ? { feature } : {} });
+    } catch {
+    }
+  }
+  return units;
+}
+
+// src/verify.ts
 var VERIFY_MAX = 60;
 var VALID = ["supported", "partial", "refuted", "unsupported"];
 var VALID_CONFIDENCE = ["confirmed", "inferred", "gap"];
@@ -36869,6 +36926,7 @@ function overlap(query, hay) {
   for (const t of new Set(query)) if (hay.has(t)) n++;
   return n;
 }
+var UNSPACED_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Khmer}\p{Script=Lao}\p{Script=Myanmar}]{4,}/u;
 function requirements(prd) {
   const out2 = [];
   let inSection = false;
@@ -36883,8 +36941,42 @@ function requirements(prd) {
     if (!m) continue;
     const text = m[1].replace(/^\[[ xX]\]\s*/, "").trim();
     if (!text || text.startsWith("\u{1F9E0}") || /fill this in/i.test(text)) continue;
-    if (tokens(text).length < 2) continue;
+    if (tokens(text).length < 2 && !UNSPACED_RE.test(text)) continue;
     out2.push(text);
+  }
+  return out2;
+}
+function unverifiableLines(prd) {
+  const out2 = [];
+  let inSection = false;
+  let inItem = false;
+  let header2 = true;
+  for (const { line: raw, code } of fencedLines(prd)) {
+    const line2 = raw.trim();
+    if (!code && /^##\s/.test(line2)) {
+      inSection = CLAIM_SECTIONS.some((h) => isSectionHeading(line2, h));
+      inItem = false;
+      continue;
+    }
+    if (!inSection || code) continue;
+    const row = line2.startsWith("|");
+    if (!row) header2 = true;
+    if (line2 === "") {
+      inItem = false;
+      continue;
+    }
+    if (/^(?:[-*+]|\d+[.)])\s/.test(line2)) {
+      inItem = true;
+      continue;
+    }
+    if (inItem || /^\s/.test(raw) || /^[#>]/.test(line2) || /^_.*_$/.test(line2) || line2.endsWith(":")) continue;
+    if (row) {
+      if (header2 || /^\|[\s|:-]+\|?$/.test(line2)) {
+        header2 = false;
+        continue;
+      }
+    }
+    out2.push(line2);
   }
   return out2;
 }
@@ -36905,13 +36997,21 @@ function featureEvidence(f) {
   for (const e of f.entities ?? []) out2.push({ ref: `entity ${e}`, text: String(e) });
   return out2;
 }
+function wholeEvidence(inv) {
+  return featureEvidence({
+    files: (inv.files ?? []).map((f) => f.path),
+    routes: inv.routes,
+    interfaces: (inv.interfaces ?? []).map((i2) => i2.path),
+    entities: (inv.dataModel ?? []).map((e) => e.entity)
+  });
+}
 function buildWorklist(outDir, opts = {}) {
   return capPairs(outDir, derivePairs(outDir), opts.maxVerify);
 }
 function derivePairs(outDir) {
   let invRaw;
   try {
-    invRaw = readFileSync31(join45(outDir, "inventory.json"), "utf8");
+    invRaw = readFileSync32(join46(outDir, "inventory.json"), "utf8");
   } catch {
     throw new Error(`no inventory.json in ${outDir} \u2014 not a reconstruction output (run the analyzer first)`);
   }
@@ -36923,11 +37023,10 @@ function derivePairs(outDir) {
   }
   const pairs = [];
   let n = 0;
-  for (const f of inv.features ?? []) {
-    const prdPath = join45(outDir, "features", f.slug, "PRD.md");
-    if (!existsSync18(prdPath)) continue;
-    const reqs = requirements(readFileSync31(prdPath, "utf8"));
-    const ev = featureEvidence(f);
+  let whole;
+  for (const { slug: slug2, prd, feature } of prdUnits(outDir, inv)) {
+    const reqs = requirements(prd);
+    const ev = feature ? featureEvidence(feature) : whole ??= wholeEvidence(inv);
     const evTok = ev.map((e) => ({ e, hay: new Set(tokens(e.text)) }));
     for (const req of reqs) {
       n++;
@@ -36935,15 +37034,15 @@ function derivePairs(outDir) {
       const ranked = evTok.map(({ e, hay }) => ({ e, s: overlap(qt, hay) })).sort((a, b) => b.s - a.s);
       const top = ranked.filter((x, i2) => i2 === 0 || x.s > 0).slice(0, 3);
       const best = top[0];
-      const evidenceRef = best && best.s > 0 ? best.e.ref : ev.length ? `feature ${f.slug}` : `feature ${f.slug} (no captured evidence)`;
-      const digest = (top.some((x) => x.s > 0) ? top.filter((x) => x.s > 0) : ranked.slice(0, 4)).map((x) => x.e.ref).join(" \xB7 ").slice(0, 600) || f.description || f.name;
+      const evidenceRef = best && best.s > 0 ? best.e.ref : ev.length ? `feature ${slug2}` : `feature ${slug2} (no captured evidence)`;
+      const digest = (top.some((x) => x.s > 0) ? top.filter((x) => x.s > 0) : ranked.slice(0, 4)).map((x) => x.e.ref).join(" \xB7 ").slice(0, 600) || feature?.description || feature?.name || slug2;
       pairs.push({
         claimId: `C${n}`,
         claim: req.slice(0, 400),
-        feature: f.slug,
+        feature: slug2,
         evidenceRef,
         digest,
-        fingerprint: claimFingerprint({ feature: f.slug, fullClaim: req, evidenceRef, digest }),
+        fingerprint: claimFingerprint({ feature: slug2, fullClaim: req, evidenceRef, digest }),
         score: best ? best.s : 0
       });
     }
@@ -36962,7 +37061,7 @@ function capPairs(outDir, pairs, maxVerify) {
 }
 function capUsedFor(outDir) {
   try {
-    const todo = JSON.parse(readFileSync31(join45(outDir, "VERIFY.todo.json"), "utf8"));
+    const todo = JSON.parse(readFileSync32(join46(outDir, "VERIFY.todo.json"), "utf8"));
     const max = todo?.coverage?.max;
     if (typeof max === "number" && Number.isFinite(max) && max > 0) return Math.floor(max);
   } catch {
@@ -36985,8 +37084,8 @@ function runVerify(outDir, opts = {}) {
       authority: null
     }))
   };
-  writeFileSync9(join45(outDir, "VERIFY.todo.json"), JSON.stringify(todo, null, 2));
-  writeFileSync9(join45(outDir, "VERIFY.md"), renderWorklistMd(worklist, total, kept));
+  writeFileSync9(join46(outDir, "VERIFY.todo.json"), JSON.stringify(todo, null, 2));
+  writeFileSync9(join46(outDir, "VERIFY.md"), renderWorklistMd(worklist, total, kept));
   return worklist;
 }
 function renderWorklistMd(wl, total, kept) {
@@ -37013,7 +37112,7 @@ function renderWorklistMd(wl, total, kept) {
 }
 function readInventoryIfPresent(outDir) {
   try {
-    return JSON.parse(readFileSync31(join45(outDir, "inventory.json"), "utf8"));
+    return JSON.parse(readFileSync32(join46(outDir, "inventory.json"), "utf8"));
   } catch {
     return void 0;
   }
@@ -37061,7 +37160,7 @@ function resolveEvidence(ref2, inv, external = NO_EXTERNAL_EVIDENCE) {
 }
 function readTodoPairs(outDir) {
   try {
-    const todo = JSON.parse(readFileSync31(join45(outDir, "VERIFY.todo.json"), "utf8"));
+    const todo = JSON.parse(readFileSync32(join46(outDir, "VERIFY.todo.json"), "utf8"));
     if (!Array.isArray(todo?.pairs)) return void 0;
     const byClaim = /* @__PURE__ */ new Map();
     for (const p of todo.pairs) if (p && typeof p.claimId === "string") byClaim.set(p.claimId, p);
@@ -37113,17 +37212,17 @@ function assertWorklistFresh(outDir, todo, derived) {
   const preview = (xs) => `${xs.slice(0, 6).join("; ")}${xs.length > 6 ? "; \u2026" : ""}`;
   if (drift.length) {
     throw new Error(
-      `${join45(outDir, "VERIFY.todo.json")} is stale: ${drift.length} pair(s) no longer match the PRDs (${preview(drift)}) \u2014 the verdicts judge content that has since changed. Re-run \`--verify\` and re-adjudicate (fail-closed).`
+      `${join46(outDir, "VERIFY.todo.json")} is stale: ${drift.length} pair(s) no longer match the PRDs (${preview(drift)}) \u2014 the verdicts judge content that has since changed. Re-run \`--verify\` and re-adjudicate (fail-closed).`
     );
   }
   if (unbound.length) {
     throw new Error(
-      `${join45(outDir, "VERIFY.todo.json")} is stale: ${unbound.length} pair(s) carry no content fingerprint (${preview(unbound)}) \u2014 this worklist predates content binding, so the fold cannot prove the verdicts judge the CURRENT PRDs. Re-run \`--verify\` and re-adjudicate (fail-closed).`
+      `${join46(outDir, "VERIFY.todo.json")} is stale: ${unbound.length} pair(s) carry no content fingerprint (${preview(unbound)}) \u2014 this worklist predates content binding, so the fold cannot prove the verdicts judge the CURRENT PRDs. Re-run \`--verify\` and re-adjudicate (fail-closed).`
     );
   }
 }
 function applyVerdicts(outDir, verdictsPath) {
-  const raw = JSON.parse(readFileSync31(verdictsPath, "utf8"));
+  const raw = JSON.parse(readFileSync32(verdictsPath, "utf8"));
   const list = Array.isArray(raw) ? raw : Array.isArray(raw?.pairs) ? raw.pairs : Array.isArray(raw?.verdicts) ? raw.verdicts : [];
   if (list.length === 0) {
     throw new Error(`${verdictsPath}: no verdict rows found \u2014 expected a bare array, { "pairs": [...] } or { "verdicts": [...] } with at least one row.`);
@@ -37186,12 +37285,12 @@ function applyVerdicts(outDir, verdictsPath) {
   }
   if (verdicts.length === 0) {
     throw new Error(
-      `${verdictsPath}: every row cites a claimId unknown to ${join45(outDir, "VERIFY.todo.json")} (${unknown.join(", ")}) \u2014 stale fragment? Re-run --verify and re-adjudicate.`
+      `${verdictsPath}: every row cites a claimId unknown to ${join46(outDir, "VERIFY.todo.json")} (${unknown.join(", ")}) \u2014 stale fragment? Re-run --verify and re-adjudicate.`
     );
   }
   const result = reduceVerdicts(verdicts, readInventoryIfPresent(outDir), loadExternalEvidence(outDir));
   if (unknown.length) result.ignored = unknown;
-  writeFileSync9(join45(outDir, "VERIFY.json"), JSON.stringify({ ...result, verdicts }, null, 2));
+  writeFileSync9(join46(outDir, "VERIFY.json"), JSON.stringify({ ...result, verdicts }, null, 2));
   const ledger = writeObligations(outDir, verdicts, derived());
   result.obligations = { ledgerId: ledger.ledgerId, closureDigest: ledger.closureDigest, closed: ledger.closed, open: ledger.open, failed: ledger.failed };
   return result;
@@ -37240,8 +37339,9 @@ function reduceVerdicts(verdicts, inv, external) {
     ...inferenceOnly.length ? { inferenceOnly } : {}
   };
 }
+var previewIds = (ids) => `${ids.slice(0, 6).join(", ")}${ids.length > 6 ? ", \u2026" : ""}`;
 function foldSemantic(outDir, check, opts = {}) {
-  const p = join45(outDir, "VERIFY.json");
+  const p = join46(outDir, "VERIFY.json");
   const skip = (msg) => {
     if (opts.allowUnverified) check.warnings.push(`${msg}; semantic gate skipped (--allow-unverified)`);
     else check.errors.push(`${msg} (or pass --allow-unverified to downgrade this to a warning)`);
@@ -37252,7 +37352,7 @@ function foldSemantic(outDir, check, opts = {}) {
   }
   let sem;
   try {
-    sem = JSON.parse(readFileSync31(p, "utf8"));
+    sem = JSON.parse(readFileSync32(p, "utf8"));
   } catch (e) {
     skip(`--semantic: VERIFY.json is unreadable (${e.message})`);
     return;
@@ -37282,6 +37382,14 @@ function foldSemantic(outDir, check, opts = {}) {
     derived = derivePairs(outDir);
   } catch {
   }
+  const claimed = new Set(derived.map((p2) => p2.feature));
+  const inv = readInventoryIfPresent(outDir);
+  const mute = inv ? prdUnits(outDir, inv).filter((u) => !claimed.has(u.slug) && unverifiableLines(u.prd).length > 0) : [];
+  if (mute.length) {
+    skip(
+      `--semantic: ${mute.length} feature PRD(s) state requirements the gate cannot verify (${previewIds(mute.map((u) => u.slug))}) \u2014 write each one as a \`-\` or \`1.\` list item under "Functional requirements" or "Acceptance criteria", then re-run --verify`
+    );
+  }
   const all = capPairs(outDir, derived, Number.MAX_SAFE_INTEGER).worklist.pairs;
   const offeredIds = new Set(capPairs(outDir, derived, capUsedFor(outDir)).worklist.pairs.map((p2) => p2.claimId));
   const currentById = new Map(all.map((p2) => [p2.claimId, p2]));
@@ -37305,11 +37413,7 @@ function foldSemantic(outDir, check, opts = {}) {
   const uncovered = all.filter((p2) => !accounted.has(p2.claimId));
   const dropped = uncovered.filter((p2) => offeredIds.has(p2.claimId));
   const neverOffered = uncovered.filter((p2) => !offeredIds.has(p2.claimId));
-  const preview = (ps) => {
-    const ids = ps.map((p2) => p2.claimId);
-    return `${ids.slice(0, 6).join(", ")}${ids.length > 6 ? ", \u2026" : ""}`;
-  };
-  const previewIds = (ids) => `${ids.slice(0, 6).join(", ")}${ids.length > 6 ? ", \u2026" : ""}`;
+  const preview = (ps) => previewIds(ps.map((p2) => p2.claimId));
   if (orphanIds.length) {
     skip(
       `--semantic: ${orphanIds.length} adjudicated verdict(s) judge requirements the PRDs no longer contain (${previewIds(orphanIds)}) \u2014 requirements were removed or rewritten (only \`-\`/\`*\`/\`+\`/\`1.\`/\`1)\` list items under the requirement sections are verifiable); re-run --verify then --verify --apply <verdicts.json>`
@@ -37392,7 +37496,7 @@ function buildObligations(pairs, verdicts, inv, external) {
 }
 function readObligations(outDir) {
   try {
-    return JSON.parse(readFileSync31(join45(outDir, OBLIGATIONS_FILE), "utf8"));
+    return JSON.parse(readFileSync32(join46(outDir, OBLIGATIONS_FILE), "utf8"));
   } catch {
     return void 0;
   }
@@ -37405,7 +37509,7 @@ function writeObligations(outDir, verdicts, derived) {
     pairs = [];
   }
   const ledger = buildObligations(pairs, verdicts, readInventoryIfPresent(outDir), loadExternalEvidence(outDir));
-  writeFileSync9(join45(outDir, OBLIGATIONS_FILE), JSON.stringify(ledger, null, 2) + "\n");
+  writeFileSync9(join46(outDir, OBLIGATIONS_FILE), JSON.stringify(ledger, null, 2) + "\n");
   return ledger;
 }
 function formatVerifyReport(r) {
@@ -37451,16 +37555,16 @@ function seal(rec) {
 }
 function readInventory(outDir) {
   try {
-    return JSON.parse(readFileSync32(join46(outDir, "inventory.json"), "utf8"));
+    return JSON.parse(readFileSync33(join47(outDir, "inventory.json"), "utf8"));
   } catch {
     throw new Error(`no readable inventory.json in ${outDir} \u2014 not a reconstruction output (run the analyzer first)`);
   }
 }
 function readUnknowns(outDir) {
-  const path = join46(outDir, UNKNOWNS_FILE);
+  const path = join47(outDir, UNKNOWNS_FILE);
   if (!existsSync19(path)) return void 0;
   try {
-    const raw = JSON.parse(readFileSync32(path, "utf8"));
+    const raw = JSON.parse(readFileSync33(path, "utf8"));
     if (!Array.isArray(raw?.unknowns)) throw new Error("missing `unknowns` array");
     return raw;
   } catch (e) {
@@ -37488,7 +37592,7 @@ function ensureUnknowns(outDir) {
   const existing = readUnknowns(outDir);
   if (existing) return existing;
   const seeded = seedUnknowns(readInventory(outDir));
-  writeFileSync10(join46(outDir, UNKNOWNS_FILE), JSON.stringify(seeded, null, 2) + "\n");
+  writeFileSync10(join47(outDir, UNKNOWNS_FILE), JSON.stringify(seeded, null, 2) + "\n");
   return seeded;
 }
 function citationProblems(rec, inv, external) {
@@ -37567,7 +37671,7 @@ function applyUnknownUpdates(outDir, updates) {
   const num3 = (id) => /^U\d+$/.test(id) ? Number(id.slice(1)) : Number.POSITIVE_INFINITY;
   const unknowns = [...byId.values()].sort((a, b) => num3(a.id) - num3(b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const out2 = { version: 1, unknowns };
-  writeFileSync10(join46(outDir, UNKNOWNS_FILE), JSON.stringify(out2, null, 2) + "\n");
+  writeFileSync10(join47(outDir, UNKNOWNS_FILE), JSON.stringify(out2, null, 2) + "\n");
   return out2;
 }
 function foldUnknowns(outDir, check) {
@@ -37629,12 +37733,12 @@ function collectMarkdown(dir, base = dir) {
   const out2 = [];
   let entries;
   try {
-    entries = readdirSync8(dir);
+    entries = readdirSync9(dir);
   } catch {
     return out2;
   }
   for (const name2 of entries) {
-    const full = join47(dir, name2);
+    const full = join48(dir, name2);
     let st;
     try {
       st = statSync19(full);
@@ -37645,7 +37749,7 @@ function collectMarkdown(dir, base = dir) {
       if (SKIP_DIRS.has(name2) || lstatSync5(full).isSymbolicLink()) continue;
       out2.push(...collectMarkdown(full, base));
     } else if (name2.endsWith(".md")) {
-      out2.push({ rel: relative13(base, full).split("\\").join("/"), content: readFileSync33(full, "utf8") });
+      out2.push({ rel: relative13(base, full).split("\\").join("/"), content: readFileSync34(full, "utf8") });
     }
   }
   return out2;
@@ -37666,12 +37770,12 @@ function fileNames(dir, base = dir) {
   const out2 = [];
   let entries;
   try {
-    entries = readdirSync8(dir);
+    entries = readdirSync9(dir);
   } catch {
     return out2;
   }
   for (const name2 of entries) {
-    const full = join47(dir, name2);
+    const full = join48(dir, name2);
     let st;
     try {
       st = statSync19(full);
@@ -37687,9 +37791,9 @@ function fileNames(dir, base = dir) {
 function checkOutput(outDir, opts = {}) {
   const errors = [];
   const warnings = [];
-  const invPath = join47(outDir, "inventory.json");
+  const invPath = join48(outDir, "inventory.json");
   if (!existsSync20(invPath)) {
-    if (existsSync20(join47(outDir, "BRAINSTORM.md"))) {
+    if (existsSync20(join48(outDir, "BRAINSTORM.md"))) {
       scanScaffolding(collectMarkdown(outDir), errors);
       return { errors, warnings };
     }
@@ -37698,7 +37802,7 @@ function checkOutput(outDir, opts = {}) {
   }
   let inv;
   try {
-    inv = JSON.parse(readFileSync33(invPath, "utf8"));
+    inv = JSON.parse(readFileSync34(invPath, "utf8"));
   } catch (e) {
     errors.push(`inventory.json is not valid JSON: ${e.message}`);
     return { errors, warnings };
@@ -37734,13 +37838,36 @@ function checkOutput(outDir, opts = {}) {
     }
   }
   warnings.push(...brokenLinks(outDir, docs));
-  if (opts.repo && inv.evidence?.length) {
+  if (inv.files?.length) {
+    const cited = badCitations(docs, inv.files);
+    errors.push(...cited.errors);
+    warnings.push(...cited.warnings);
+  }
+  const units = prdUnits(outDir, inv);
+  const present = new Set(units.map((u) => u.slug));
+  for (const f of inv.features ?? []) {
+    if (typeof f?.slug === "string" && !present.has(f.slug)) {
+      warnings.push(`features/${f.slug}/PRD.md: no such document \u2014 if the feature was merged or renamed, check that another PRD covers its source files`);
+    }
+  }
+  for (const u of units) {
+    const lines = unverifiableLines(u.prd);
+    if (lines.length) {
+      const first = lines[0].slice(0, 80);
+      warnings.push(
+        `features/${u.slug}/PRD.md: ${lines.length} line(s) under the requirement headings are not list items, so --verify never offers them (first: ${first})`
+      );
+    }
+  }
+  if (opts.repo && !isDirectory(opts.repo)) {
+    errors.push(`--repo is not a directory: ${opts.repo} \u2014 evidence freshness was not checked`);
+  } else if (opts.repo && inv.evidence?.length) {
     const repo = opts.repo;
     const cache3 = /* @__PURE__ */ new Map();
     const hashOf = (file) => {
       if (!cache3.has(file)) {
         try {
-          cache3.set(file, sha256Hex(readFileSync33(join47(repo, file))).slice(0, 16));
+          cache3.set(file, sha256Hex(readFileSync34(join48(repo, file))).slice(0, 16));
         } catch {
           cache3.set(file, null);
         }
@@ -37778,7 +37905,7 @@ function checkOutput(outDir, opts = {}) {
     }
   }
   if (inv.i18n?.locales?.length) {
-    const transDir = join47(outDir, "data", "translations");
+    const transDir = join48(outDir, "data", "translations");
     const names2 = existsSync20(transDir) ? fileNames(transDir) : [];
     const catalog = (findDoc("architecture/ARCHITECTURE.md")?.content ?? "") + "\n" + dataModelDoc2 + "\n" + interfacesDoc2 + "\n" + docs.filter((d) => /international|i18n|messages|locale/i.test(d.rel)).map((d) => d.content).join("\n");
     for (const loc of inv.i18n.locales) {
@@ -37792,6 +37919,13 @@ function checkOutput(outDir, opts = {}) {
   const result = { errors, warnings };
   foldUnknowns(outDir, result);
   return result;
+}
+function isDirectory(path) {
+  try {
+    return statSync19(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 function documents(doc, token) {
   return new RegExp(`(?<!\\w)${escapeRe(token)}(?!\\w)`).test(doc);
@@ -37836,10 +37970,44 @@ function brokenLinks(outDir, docs) {
         decoded = decodeURI(target);
       } catch {
       }
-      if (!existsSync20(join47(outDir, posix11.normalize(posix11.join(dir, decoded))))) out2.push(`${d.rel}: broken link \u2192 ${target}`);
+      if (!existsSync20(join48(outDir, posix11.normalize(posix11.join(dir, decoded))))) out2.push(`${d.rel}: broken link \u2192 ${target}`);
     }
   }
   return out2;
+}
+var DERIVED_DOCS = /* @__PURE__ */ new Set(["VERIFY.md", "REVIEW.md", "SUMMARY.md", "RECONSTRUCTION.md", "FEATURES.md", "SPECS.md"]);
+var CITATION_RE = /(?<![\w/.:@-])([\w@.$()[\]{}+~-]+(?:\/[\w@.$()[\]{}+~-]+)*\.([A-Za-z]\w{0,9})):(\d+)(?:[-–](\d+))?(?![\w.])/g;
+function badCitations(docs, files) {
+  const errors = /* @__PURE__ */ new Set();
+  const warnings = /* @__PURE__ */ new Set();
+  const byName = /* @__PURE__ */ new Map();
+  for (const f of files) {
+    const name2 = posix11.basename(f.path);
+    byName.set(name2, [...byName.get(name2) ?? [], f]);
+  }
+  const exts = new Set(files.map((f) => f.ext.toLowerCase()));
+  for (const d of docs) {
+    if (DERIVED_DOCS.has(d.rel)) continue;
+    const prose = fencedLines(d.content).filter((l) => !l.code).map((l) => l.line).join("\n");
+    for (const m of prose.matchAll(CITATION_RE)) {
+      if (!exts.has(`.${m[2].toLowerCase()}`)) continue;
+      const path = m[1].replace(/^[([{]+(?=[\w@.])/, "").replace(/^\.\//, "");
+      const copy = /(?:^|\/)(?:source|data)\//.test(path);
+      const same = byName.get(posix11.basename(path)) ?? [];
+      const exact = same.filter((f) => f.path === path || copy && path.endsWith(`/${f.path}`));
+      const named = exact.length ? exact : same.filter((f) => f.path.endsWith(`/${path}`));
+      const ref2 = m[4] ? `${path}:${m[3]}-${m[4]}` : `${path}:${m[3]}`;
+      if (!named.length) {
+        warnings.add(`${d.rel}: cites ${ref2}, a file the analyzer did not see \u2014 check the path`);
+        continue;
+      }
+      const from = Number(m[3]);
+      const to = Math.max(from, Number(m[4] ?? 0));
+      if (named.some((f) => !f.lines || from > 0 && to <= f.lines)) continue;
+      (exact.length ? errors : warnings).add(`${d.rel}: cites ${ref2}, but the file has ${Math.max(...named.map((f) => f.lines))} line(s)`);
+    }
+  }
+  return { errors: [...errors], warnings: [...warnings] };
 }
 function stripQuotes(s) {
   return s.replace(/(?<!\d)"[^"\n]*"/g, "").replace(/[“”][^“”\n]*[“”]/g, "").replace(/[‘’][^‘’\n]*[‘’]/g, "");
@@ -37906,6 +38074,15 @@ var FINDING_RULES = [
   [/no inventory\.json|inventory\.json is not valid JSON/, "RC000_NO_TREE", "Run the analyzer to scaffold a tree, then enrich it."],
   // Path-prefixed findings first: their message names a document, which a
   // broad pattern below (DESIGN-SYSTEM.md, VERIFY.json…) would otherwise claim.
+  [/: cites \S+, but the file has/, "RC062_WRONG_LINE", "Open the cited file and cite the line that really shows the claim."],
+  [/: cites \S+, a file the analyzer did not see/, "RC063_UNKNOWN_FILE", "Cite a path of the analyzed repo, or drop the citation."],
+  [/: no such document —/, "RC002_FEATURE_WITHOUT_PRD", "Restore the PRD, or make sure the merged/renamed one covers the feature's source files."],
+  [
+    /are not list items, so --verify|state requirements the gate cannot verify/,
+    "RC032_UNVERIFIABLE_REQUIREMENT",
+    "Write each requirement as a list item under its heading, then re-run --verify."
+  ],
+  [/^--repo is not a directory/, "RC003_NO_REPO", "Pass the path of the analyzed repository."],
   [/: broken link →/, "RC060_BROKEN_LINK", "Point the link at a file that exists in the tree, or remove it."],
   [/^stale evidence/, "RC061_STALE_EVIDENCE", "Re-run the analyzer against the current repo, then re-verify the affected requirements."],
   [/^UNKNOWNS\.json: blocker /, "RC070_OPEN_BLOCKER_UNKNOWN", "Settle the blocker with reconstruct_unknowns / --unknowns --apply, citing evidence."],
@@ -37976,8 +38153,8 @@ function formatCheckReport(r, outDir) {
 
 // src/review.ts
 import { createHash as createHash9 } from "crypto";
-import { existsSync as existsSync21, readFileSync as readFileSync34, writeFileSync as writeFileSync11 } from "fs";
-import { join as join48 } from "path";
+import { existsSync as existsSync21, readFileSync as readFileSync35, writeFileSync as writeFileSync11 } from "fs";
+import { join as join49 } from "path";
 var ARCH_DOCS = ["architecture/INTERFACES.md", "architecture/DATA-MODEL.md", "architecture/ARCHITECTURE.md", "architecture/DESIGN-SYSTEM.md"];
 var SEVERITIES3 = ["blocker", "major", "minor"];
 var CATEGORIES = ["stories", "requirements", "acceptance", "write-contract", "enum", "consistency", "faithfulness", "i18n", "rebuild-test"];
@@ -37986,14 +38163,14 @@ function sha2562(s) {
 }
 function readIfExists(path) {
   try {
-    return readFileSync34(path, "utf8");
+    return readFileSync35(path, "utf8");
   } catch {
     return "";
   }
 }
 function archHash(outDir) {
   return sha2562(ARCH_DOCS.map((rel2) => `# ${rel2}
-` + readIfExists(join48(outDir, rel2))).join("\n"));
+` + readIfExists(join49(outDir, rel2))).join("\n"));
 }
 function baselineHash(b) {
   const feats = b.features.map((f) => `${f.feature}:${f.prdHash}`).sort().join("\n");
@@ -38008,11 +38185,7 @@ function currentBaseline(outDir) {
     return null;
   }
   const features = [];
-  for (const f of inv.features ?? []) {
-    const prdPath = join48(outDir, "features", f.slug, "PRD.md");
-    if (!existsSync21(prdPath)) continue;
-    features.push({ feature: f.slug, prdHash: sha2562(readFileSync34(prdPath, "utf8")) });
-  }
+  for (const u of prdUnits(outDir, inv)) features.push({ feature: u.slug, prdHash: sha2562(u.prd) });
   return { archHash: archHash(outDir), features };
 }
 function baselineDrift(baseline, current) {
@@ -38042,16 +38215,14 @@ function runReview(outDir) {
   const archChanged = prior ? prior.archHash !== arch : true;
   const units = [];
   const changedSet = [];
-  for (const f of inv.features ?? []) {
-    const prdPath = join48(outDir, "features", f.slug, "PRD.md");
-    if (!existsSync21(prdPath)) continue;
-    const prdHash = sha2562(readFileSync34(prdPath, "utf8"));
-    const priorHash = prior?.units.get(f.slug);
+  for (const u of prdUnits(outDir, inv)) {
+    const prdHash = sha2562(u.prd);
+    const priorHash = prior?.units.get(u.slug);
     const changed = priorHash !== void 0 && priorHash !== prdHash;
     const isNew = prior !== null && priorHash === void 0;
     const needsReview = prior === null || archChanged || changed || isNew;
-    if (needsReview) changedSet.push(f.slug);
-    units.push({ feature: f.slug, prdHash, archHash: arch, needsReview, findings: [] });
+    if (needsReview) changedSet.push(u.slug);
+    units.push({ feature: u.slug, prdHash, archHash: arch, needsReview, findings: [] });
   }
   const worklist = {
     run: outDir,
@@ -38064,14 +38235,14 @@ function runReview(outDir) {
     changedSet,
     units
   };
-  writeFileSync11(join48(outDir, "REVIEW.todo.json"), JSON.stringify(worklist, null, 2));
-  writeFileSync11(join48(outDir, "REVIEW.md"), renderWorklistMd2(worklist));
+  writeFileSync11(join49(outDir, "REVIEW.todo.json"), JSON.stringify(worklist, null, 2));
+  writeFileSync11(join49(outDir, "REVIEW.md"), renderWorklistMd2(worklist));
   return worklist;
 }
 function readInventory2(outDir) {
   let raw;
   try {
-    raw = readFileSync34(join48(outDir, "inventory.json"), "utf8");
+    raw = readFileSync35(join49(outDir, "inventory.json"), "utf8");
   } catch {
     throw new Error(`no inventory.json in ${outDir} \u2014 not a reconstruction output (run the analyzer first)`);
   }
@@ -38082,11 +38253,11 @@ function readInventory2(outDir) {
   }
 }
 function readPrior(outDir) {
-  const reviewPath = join48(outDir, "REVIEW.json");
+  const reviewPath = join49(outDir, "REVIEW.json");
   if (!existsSync21(reviewPath)) return null;
   let rev;
   try {
-    rev = JSON.parse(readFileSync34(reviewPath, "utf8"));
+    rev = JSON.parse(readFileSync35(reviewPath, "utf8"));
   } catch {
     return null;
   }
@@ -38097,7 +38268,7 @@ function readPrior(outDir) {
     for (const u of rev.baseline.features) units.set(u.feature, u.prdHash);
   } else {
     try {
-      const todo = JSON.parse(readFileSync34(join48(outDir, "REVIEW.todo.json"), "utf8"));
+      const todo = JSON.parse(readFileSync35(join49(outDir, "REVIEW.todo.json"), "utf8"));
       for (const u of todo.units ?? []) units.set(u.feature, u.prdHash);
       priorArch = todo.archHash ?? todo.units?.[0]?.archHash ?? "";
     } catch {
@@ -38222,7 +38393,7 @@ function reduceFindings(findings, ctx) {
   };
 }
 function applyFindings(outDir, findingsPath) {
-  const raw = JSON.parse(readFileSync34(findingsPath, "utf8"));
+  const raw = JSON.parse(readFileSync35(findingsPath, "utf8"));
   const findings = normalizeFindings(raw);
   let round;
   let changedSet = [];
@@ -38232,7 +38403,7 @@ function applyFindings(outDir, findingsPath) {
   let baseline;
   let todo;
   try {
-    todo = JSON.parse(readFileSync34(join48(outDir, "REVIEW.todo.json"), "utf8"));
+    todo = JSON.parse(readFileSync35(join49(outDir, "REVIEW.todo.json"), "utf8"));
   } catch {
   }
   if (todo) {
@@ -38249,23 +38420,23 @@ function applyFindings(outDir, findingsPath) {
     const drift = current ? baselineDrift(baseline, current) : null;
     if (drift) {
       throw new Error(
-        `${join48(outDir, "REVIEW.todo.json")} is stale: ${drift}. These findings judge content the tree has moved past, so applying them would commit a review baseline nobody reviewed. Re-run \`--review\` and re-review the flagged unit(s) (fail-closed).`
+        `${join49(outDir, "REVIEW.todo.json")} is stale: ${drift}. These findings judge content the tree has moved past, so applying them would commit a review baseline nobody reviewed. Re-run \`--review\` and re-review the flagged unit(s) (fail-closed).`
       );
     }
     const echoed = typeof raw?.contentHash === "string" ? raw.contentHash : void 0;
     if (echoed && todo.contentHash && echoed !== todo.contentHash) {
       throw new Error(
-        `${findingsPath} is stale: its contentHash names a different review round than ${join48(outDir, "REVIEW.todo.json")}. Re-review the current worklist and re-apply (fail-closed).`
+        `${findingsPath} is stale: its contentHash names a different review round than ${join49(outDir, "REVIEW.todo.json")}. Re-review the current worklist and re-apply (fail-closed).`
       );
     }
   }
   let priorFailures = [];
   let priorStale = 0;
   let priorRound = 0;
-  const reviewPath = join48(outDir, "REVIEW.json");
+  const reviewPath = join49(outDir, "REVIEW.json");
   if (existsSync21(reviewPath)) {
     try {
-      const prev = JSON.parse(readFileSync34(reviewPath, "utf8"));
+      const prev = JSON.parse(readFileSync35(reviewPath, "utf8"));
       priorFailures = prev.failures ?? [];
       priorStale = prev.staleRounds ?? 0;
       priorRound = prev.round ?? 0;
@@ -38296,7 +38467,7 @@ function recomputeReviewGate(rev) {
   return [...ids].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
 }
 function foldReview(outDir, check, opts = {}) {
-  const p = join48(outDir, "REVIEW.json");
+  const p = join49(outDir, "REVIEW.json");
   const skip = (msg) => {
     if (opts.allowUnverified) check.warnings.push(`${msg}; review gate skipped (--allow-unverified)`);
     else check.errors.push(`${msg} (or pass --allow-unverified to downgrade this to a warning)`);
@@ -38307,7 +38478,7 @@ function foldReview(outDir, check, opts = {}) {
   }
   let rev;
   try {
-    rev = JSON.parse(readFileSync34(p, "utf8"));
+    rev = JSON.parse(readFileSync35(p, "utf8"));
   } catch (e) {
     skip(`--semantic: REVIEW.json is unreadable (${e.message})`);
     return;
@@ -38355,8 +38526,8 @@ function formatReviewReport(r) {
 }
 
 // src/brainstorm.ts
-import { readFileSync as readFileSync35 } from "fs";
-import { join as join49 } from "path";
+import { readFileSync as readFileSync36 } from "fs";
+import { join as join50 } from "path";
 function callout(text) {
   return `> \u{1F9E0} ${text}`;
 }
@@ -38427,7 +38598,7 @@ function renderBrainstorm(inv, name2) {
 function runBrainstorm(outDir) {
   let inv = null;
   try {
-    inv = JSON.parse(readFileSync35(join49(outDir, "inventory.json"), "utf8"));
+    inv = JSON.parse(readFileSync36(join50(outDir, "inventory.json"), "utf8"));
   } catch {
     inv = null;
   }
@@ -38438,11 +38609,11 @@ function runBrainstorm(outDir) {
 }
 
 // src/orchestrate.ts
-import { existsSync as existsSync22, mkdirSync as mkdirSync7, readFileSync as readFileSync36, writeFileSync as writeFileSync12 } from "fs";
-import { join as join51, resolve as resolve15 } from "path";
+import { existsSync as existsSync22, mkdirSync as mkdirSync7, readFileSync as readFileSync37, writeFileSync as writeFileSync12 } from "fs";
+import { join as join52, resolve as resolve15 } from "path";
 
 // src/orchestrate-templates.ts
-import { join as join50 } from "path";
+import { join as join51 } from "path";
 var ONE_WRITER_FOOTER = `
 ## Return, don't write
 
@@ -38589,21 +38760,21 @@ var PHASE_SPECS = {
     title: "Find",
     schema: FINDINGS_SCHEMA,
     description: (n) => `Review the ${n} flagged feature PRD(s) of a reconstruction against the nine buildability checks (adversarial finder fan-out)`,
-    applyHint: (engine, out2) => `merge the findings into ${join50(out2, "findings.json")} ({ "findings": [...] }), then: node ${engine} --review --apply ${join50(out2, "findings.json")} --out ${out2} \u2014 then fan the surviving blockers out with --orchestrate --phase review-verify`
+    applyHint: (engine, out2) => `merge the findings into ${join51(out2, "findings.json")} ({ "findings": [...] }), then: node ${engine} --review --apply ${join51(out2, "findings.json")} --out ${out2} \u2014 then fan the surviving blockers out with --orchestrate --phase review-verify`
   },
   "review-verify": {
     role: "verifier",
     title: "Verify",
     schema: BLOCKER_VERDICT_SCHEMA,
     description: (n) => `Independently confirm or refute the ${n} open review blocker(s) of a reconstruction (adversarial verifier fan-out)`,
-    applyHint: (engine, out2) => `stamp each verdict/verifierNote onto its finding (match by id) in ${join50(out2, "findings.json")}, then re-run: node ${engine} --review --apply ${join50(out2, "findings.json")} --out ${out2} \u2014 a refuted blocker drops from the residual`
+    applyHint: (engine, out2) => `stamp each verdict/verifierNote onto its finding (match by id) in ${join51(out2, "findings.json")}, then re-run: node ${engine} --review --apply ${join51(out2, "findings.json")} --out ${out2} \u2014 a refuted blocker drops from the residual`
   },
   adjudicate: {
     role: "adjudicator",
     title: "Adjudicate",
     schema: ADJUDICATE_SCHEMA,
     description: (n) => `Adjudicate the ${n} requirement\u2194evidence pair(s) of a reconstruction's verification gate (fan-out, fail-closed fold)`,
-    applyHint: (engine, out2) => `fill the verdicts into ${join50(out2, "verdicts.json")}, then: node ${engine} --verify --apply ${join50(out2, "verdicts.json")} --out ${out2} && node ${engine} --check --semantic --out ${out2}`
+    applyHint: (engine, out2) => `fill the verdicts into ${join51(out2, "verdicts.json")}, then: node ${engine} --verify --apply ${join51(out2, "verdicts.json")} --out ${out2} && node ${engine} --check --semantic --out ${out2}`
   }
 };
 function phaseSpec(name2) {
@@ -38620,7 +38791,7 @@ function toBatches(groups, batchSize) {
 }
 function phaseWorkflowScript(ph, outAbs, engineAbs, batchSize) {
   const spec = phaseSpec(ph.name);
-  const scriptPath = join50(outAbs, "orchestration", `${ph.name}.workflow.mjs`);
+  const scriptPath = join51(outAbs, "orchestration", `${ph.name}.workflow.mjs`);
   const meta = { name: `reconstruct-${ph.name}`, description: spec.description(ph.items), phases: [{ title: spec.title }] };
   return [
     `export const meta = ${JSON.stringify(meta)}`,
@@ -38666,11 +38837,11 @@ function agentContracts(outAbs, engineAbs) {
 
 You draft ONE feature of a reconstruction at a time, to full PRD depth \u2014 the MAP half of the enrichment map-reduce (\`references/orchestration.md\`, Phase 1).
 
-Worklist: \`${join50(outAbs, "inventory.json")}\` (\`features[]\` \u2014 each entry carries \`slug\`, \`files\`, \`routes\`, \`interfaces\`, \`entities\`, \`writes\`). Handle ONLY the features whose \`slug\` is named in your prompt (\`ITEMS=<slug,\u2026>\`). If an ITEMS id is no longer in the worklist, skip it and say so in your note.
+Worklist: \`${join51(outAbs, "inventory.json")}\` (\`features[]\` \u2014 each entry carries \`slug\`, \`files\`, \`routes\`, \`interfaces\`, \`entities\`, \`writes\`). Handle ONLY the features whose \`slug\` is named in your prompt (\`ITEMS=<slug,\u2026>\`). If an ITEMS id is no longer in the worklist, skip it and say so in your note.
 
 For EACH of your features:
 
-1. Read ONLY its slice of the tree: the feature's \`files\` plus the \`inventory.hints.*Candidates\` (routes/api/schema/realtime/auth/design-system) that fall inside those files, its scaffold \`features/<slug>/PRD.md\` (including the embedded \`## Source material\`), and the copied ground truth under \`${join50(outAbs, "data")}\`. File paths in the inventory are relative to the analyzed repo \u2014 prefer the embedded source and \`data/\` copies; open the original repo only when the tree references paths it did not embed.
+1. Read ONLY its slice of the tree: the feature's \`files\` plus the \`inventory.hints.*Candidates\` (routes/api/schema/realtime/auth/design-system) that fall inside those files, its scaffold \`features/<slug>/PRD.md\` (including the embedded \`## Source material\`), and the copied ground truth under \`${join51(outAbs, "data")}\`. File paths in the inventory are relative to the analyzed repo \u2014 prefer the embedded source and \`data/\` copies; open the original repo only when the tree references paths it did not embed.
 2. Draft the COMPLETE \`features/<slug>/PRD.md\` content \u2014 the full spine (context & goal, user stories, numbered functional requirements, interfaces & data, Given/When/Then acceptance criteria, edge cases & failure modes, definition of done), resolving every \`> \u{1F9E0}\` callout.
 3. PROPOSE \u2014 do not write \u2014 the shared-doc rows your feature touches:
    - interface ROW PROPOSALS: method \xB7 path \xB7 kind \xB7 auth \xB7 input \xB7 output \xB7 side-effects;
@@ -38686,7 +38857,7 @@ ${footer}`,
 
 You are a FINDER of the AI buildability review \u2014 one adversarial reviewer per flagged feature (\`references/orchestration.md\`, Phase 2 step B; rubric: \`references/ai-review-rubric.md\`).
 
-Worklist: \`${join50(outAbs, "REVIEW.todo.json")}\` (\`units[]\`; the flagged ones carry \`needsReview: true\`). Handle ONLY the features named in your prompt (\`ITEMS=<feature,\u2026>\`). If an ITEMS id is no longer in the worklist, skip it and say so in your note.
+Worklist: \`${join51(outAbs, "REVIEW.todo.json")}\` (\`units[]\`; the flagged ones carry \`needsReview: true\`). Handle ONLY the features named in your prompt (\`ITEMS=<feature,\u2026>\`). If an ITEMS id is no longer in the worklist, skip it and say so in your note.
 
 For EACH of your features:
 
@@ -38700,7 +38871,7 @@ ${footer}`,
 
 You are an INDEPENDENT VERIFIER of the review loop \u2014 one fresh, adversarial agent per open blocker (\`references/orchestration.md\`, Phase 2 step C). A finding "counts" only when you confirm it.
 
-Worklist: \`${join50(outAbs, "REVIEW.json")}\` (\`failures[]\` \u2014 the open blockers, each \`{ id, feature, category, problem, fix }\`). Handle ONLY the blockers whose \`id\` is named in your prompt (\`ITEMS=<id,\u2026>\`). If an ITEMS id is no longer in the worklist, skip it and say so in your note.
+Worklist: \`${join51(outAbs, "REVIEW.json")}\` (\`failures[]\` \u2014 the open blockers, each \`{ id, feature, category, problem, fix }\`). Handle ONLY the blockers whose \`id\` is named in your prompt (\`ITEMS=<id,\u2026>\`). If an ITEMS id is no longer in the worklist, skip it and say so in your note.
 
 For EACH of your blockers:
 
@@ -38714,7 +38885,7 @@ ${footer}`,
 
 You adjudicate the requirement\u2194source verification gate of a reconstruction \u2014 judging whether each PRD requirement TRACES to the original code (faithful inference) or was invented.
 
-Worklist: \`${join50(outAbs, "VERIFY.todo.json")}\` (\`pairs[]\`, each \`{ claimId, claim, feature, evidenceRef, digest }\`). Handle ONLY the pairs whose \`claimId\` is named in your prompt (\`ITEMS=<id,\u2026>\`). If an ITEMS id is no longer in the worklist, skip it and say so in your note.
+Worklist: \`${join51(outAbs, "VERIFY.todo.json")}\` (\`pairs[]\`, each \`{ claimId, claim, feature, evidenceRef, digest }\`). Handle ONLY the pairs whose \`claimId\` is named in your prompt (\`ITEMS=<id,\u2026>\`). If an ITEMS id is no longer in the worklist, skip it and say so in your note.
 
 For EACH of your pairs:
 
@@ -38730,7 +38901,7 @@ ${footer}`
 function runbookMd(phases, outAbs, engineAbs) {
   const status = phases.map((p) => `| ${p.name} | \`${p.worklist}\` | ${p.ready ? `ready (${p.items} item(s))` : "not ready"} | \`${p.prerequisite}\` |`).join("\n");
   const engine = `node ${engineAbs}`;
-  const agents = join50(outAbs, "orchestration", "agents");
+  const agents = join51(outAbs, "orchestration", "agents");
   return `# reconstruct \u2014 sequential RUNBOOK (eco / no-subagent fallback)
 
 Out: \`${outAbs}\` \xB7 Engine: \`${engine}\`
@@ -38748,11 +38919,11 @@ ${status}
 
 ## The loop (play every role yourself, one unit at a time)
 
-1. **Analyze** (if not done): \`${engine} --repo <repo> --out ${outAbs}\` \u2192 \`${join50(outAbs, "inventory.json")}\` (greenfield: \`--scratch --plan <plan.json>\`).
-2. **Enrich \u2014 the map-reduce, played solo**: for EVERY \`inventory.json\` feature, apply \`${join50(agents, "drafter.md")}\` yourself (draft the PRD + the interface/entity row proposals), then play the reducer \u2014 merge every proposal into \`architecture/INTERFACES.md\` / \`architecture/DATA-MODEL.md\` and write the feature PRDs. Gate: \`${engine} --check --out ${outAbs}\`.
-3. **Review \u2014 find**: \`${engine} --review --out ${outAbs}\` writes \`${join50(outAbs, "REVIEW.todo.json")}\` (flagging only what changed). For EVERY flagged unit, apply \`${join50(agents, "finder.md")}\` yourself; save the findings as \`${join50(outAbs, "findings.json")}\` (\`{ "findings": [...] }\`), then reduce: \`${engine} --review --apply ${join50(outAbs, "findings.json")} --out ${outAbs}\`.
-4. **Review \u2014 verify**: for EVERY open blocker in \`${join50(outAbs, "REVIEW.json")}\` (\`failures[]\`), apply \`${join50(agents, "verifier.md")}\` yourself (confirm/refute + note, stamped onto the matching finding in \`findings.json\` by \`id\`), then re-reduce: \`${engine} --review --apply ${join50(outAbs, "findings.json")} --out ${outAbs}\`. Loop 2\u21924 until \`REVIEW.json.ok\` (or \`staleRounds >= 2\` / round > 5).
-5. **Adjudicate the requirement gate**: \`${engine} --verify --out ${outAbs}\` writes \`${join50(outAbs, "VERIFY.todo.json")}\`. For EVERY pair, apply \`${join50(agents, "adjudicator.md")}\` yourself (verdict + confidence + note \u2192 \`${join50(outAbs, "verdicts.json")}\`), then fold: \`${engine} --verify --apply ${join50(outAbs, "verdicts.json")} --out ${outAbs}\`.
+1. **Analyze** (if not done): \`${engine} --repo <repo> --out ${outAbs}\` \u2192 \`${join51(outAbs, "inventory.json")}\` (greenfield: \`--scratch --plan <plan.json>\`).
+2. **Enrich \u2014 the map-reduce, played solo**: for EVERY \`inventory.json\` feature, apply \`${join51(agents, "drafter.md")}\` yourself (draft the PRD + the interface/entity row proposals), then play the reducer \u2014 merge every proposal into \`architecture/INTERFACES.md\` / \`architecture/DATA-MODEL.md\` and write the feature PRDs. Gate: \`${engine} --check --out ${outAbs}\`.
+3. **Review \u2014 find**: \`${engine} --review --out ${outAbs}\` writes \`${join51(outAbs, "REVIEW.todo.json")}\` (flagging only what changed). For EVERY flagged unit, apply \`${join51(agents, "finder.md")}\` yourself; save the findings as \`${join51(outAbs, "findings.json")}\` (\`{ "findings": [...] }\`), then reduce: \`${engine} --review --apply ${join51(outAbs, "findings.json")} --out ${outAbs}\`.
+4. **Review \u2014 verify**: for EVERY open blocker in \`${join51(outAbs, "REVIEW.json")}\` (\`failures[]\`), apply \`${join51(agents, "verifier.md")}\` yourself (confirm/refute + note, stamped onto the matching finding in \`findings.json\` by \`id\`), then re-reduce: \`${engine} --review --apply ${join51(outAbs, "findings.json")} --out ${outAbs}\`. Loop 2\u21924 until \`REVIEW.json.ok\` (or \`staleRounds >= 2\` / round > 5).
+5. **Adjudicate the requirement gate**: \`${engine} --verify --out ${outAbs}\` writes \`${join51(outAbs, "VERIFY.todo.json")}\`. For EVERY pair, apply \`${join51(agents, "adjudicator.md")}\` yourself (verdict + confidence + note \u2192 \`${join51(outAbs, "verdicts.json")}\`), then fold: \`${engine} --verify --apply ${join51(outAbs, "verdicts.json")} --out ${outAbs}\`.
 6. **Gate**: \`${engine} --check --semantic --out ${outAbs}\` must exit 0 before presenting anything.
 
 Never fanned out (orchestrator-only, always serial): the greenfield interview, \`--brainstorm\`
@@ -38788,7 +38959,7 @@ function batchNotice(phase, items, batch, override) {
 }
 function readJson2(path) {
   try {
-    return JSON.parse(readFileSync36(path, "utf8"));
+    return JSON.parse(readFileSync37(path, "utf8"));
   } catch {
     return void 0;
   }
@@ -38825,20 +38996,20 @@ function workspaceGroups(inv) {
 }
 function listPhases(outDir, engineAbs, batchOverride) {
   const out2 = resolve15(outDir);
-  const invPath = join51(out2, "inventory.json");
+  const invPath = join52(out2, "inventory.json");
   const inv = readJson2(invPath);
   const invReady = !!inv && Array.isArray(inv.features);
   const enrichGroups = invReady ? workspaceGroups(inv) : [];
   const enrichIds = enrichGroups.flat();
-  const todoPath = join51(out2, "REVIEW.todo.json");
+  const todoPath = join52(out2, "REVIEW.todo.json");
   const todo = readJson2(todoPath);
   const findReady = !!todo && Array.isArray(todo.units);
   const findIds = findReady ? todo.units.filter((u) => u.needsReview).map((u) => u.feature) : [];
-  const revPath = join51(out2, "REVIEW.json");
+  const revPath = join52(out2, "REVIEW.json");
   const rev = readJson2(revPath);
   const verifyReady = !!rev && (Array.isArray(rev.failures) || Array.isArray(rev.findings));
   const blockerIds = verifyReady ? recomputeReviewGate(rev) : [];
-  const verPath = join51(out2, "VERIFY.todo.json");
+  const verPath = join52(out2, "VERIFY.todo.json");
   const ver = readJson2(verPath);
   const adjReady = !!ver && Array.isArray(ver.pairs);
   const adjIds = adjReady ? ver.pairs.map((p) => p.claimId) : [];
@@ -38914,14 +39085,14 @@ function orchestrateRun(outDir, engineAbs, opts = {}) {
     }
     selected = [ph];
   }
-  const orchDir = join51(out2, "orchestration");
-  const agentsDir = join51(orchDir, "agents");
-  mkdirSync7(join51(orchDir, "out"), { recursive: true });
+  const orchDir = join52(out2, "orchestration");
+  const agentsDir = join52(orchDir, "agents");
+  mkdirSync7(join52(orchDir, "out"), { recursive: true });
   mkdirSync7(agentsDir, { recursive: true });
   const written = [];
   const notices = [];
   for (const [name2, content] of Object.entries(agentContracts(out2, engineAbs))) {
-    const p = join51(agentsDir, `${name2}.md`);
+    const p = join52(agentsDir, `${name2}.md`);
     writeFileSync12(p, content);
     written.push(p);
   }
@@ -38936,12 +39107,12 @@ function orchestrateRun(outDir, engineAbs, opts = {}) {
       }
       const batch = batchSizeFor(ph.name, ph.items, opts.batchSize);
       notices.push(batchNotice(ph.name, ph.items, batch, opts.batchSize));
-      const p = join51(orchDir, `${ph.name}.workflow.mjs`);
+      const p = join52(orchDir, `${ph.name}.workflow.mjs`);
       writeFileSync12(p, phaseWorkflowScript(ph, out2, engineAbs, batch));
       written.push(p);
     }
   }
-  const rb = join51(orchDir, "RUNBOOK.md");
+  const rb = join52(orchDir, "RUNBOOK.md");
   writeFileSync12(rb, runbookMd(phases, out2, engineAbs));
   written.push(rb);
   return { exitCode: 0, written, notices, errors: [], phases };
@@ -38951,12 +39122,12 @@ function orchestrateRun(outDir, engineAbs, opts = {}) {
 import { createInterface } from "readline";
 
 // src/mcp/handlers.ts
-import { existsSync as existsSync23, readFileSync as readFileSync37, realpathSync as realpathSync9, statSync as statSync20 } from "fs";
-import { basename as basename12, isAbsolute as isAbsolute14, join as join53, relative as relative14, resolve as resolve17, sep as sep11 } from "path";
+import { existsSync as existsSync23, readFileSync as readFileSync38, realpathSync as realpathSync9, statSync as statSync20 } from "fs";
+import { basename as basename12, isAbsolute as isAbsolute14, join as join54, relative as relative14, resolve as resolve17, sep as sep11 } from "path";
 
 // src/tree-lock.ts
 import { realpathSync as realpathSync8 } from "fs";
-import { basename as basename11, dirname as dirname10, join as join52, resolve as resolve16 } from "path";
+import { basename as basename11, dirname as dirname10, join as join53, resolve as resolve16 } from "path";
 var chains = /* @__PURE__ */ new Map();
 function withTreeLock(path, fn) {
   return withLock(canonical(path), fn);
@@ -38981,7 +39152,7 @@ function canonical(path) {
   let at = resolve16(path);
   for (; ; ) {
     try {
-      return join52(realpathSync8(at), ...missing.reverse());
+      return join53(realpathSync8(at), ...missing.reverse());
     } catch {
       const parent = dirname10(at);
       if (parent === at) return resolve16(path);
@@ -39105,7 +39276,7 @@ function outPath(args2, defaults) {
   return resolve17(out2);
 }
 function assertTree(abs) {
-  if (!existsSync23(join53(abs, "inventory.json"))) {
+  if (!existsSync23(join54(abs, "inventory.json"))) {
     throw new ToolError(`no reconstruction tree at ${abs} \u2014 scaffold one first with reconstruct_scaffold (it writes there).`, {
       kind: "run_first",
       hint: "Call reconstruct_scaffold for this repo (needs --allow-write), or pass the `out` of an existing tree."
@@ -39162,7 +39333,7 @@ async function callTool2(name2, args2, defaults = {}, run2 = runInline) {
   if (name2 === "reconstruct_inventory") {
     const repo = requiredRepo(args2);
     const detail = oneOf(args2.detail, ["summary", "full"], "detail", "summary");
-    const inv = await withRepoLock(repo, () => run2({ name: name2, args: args2, repo, out: join53(repo, "reconstruction"), allowWrite }));
+    const inv = await withRepoLock(repo, () => run2({ name: name2, args: args2, repo, out: join54(repo, "reconstruction"), allowWrite }));
     return outcome2(inventoryResult(repo, inv, detail));
   }
   if (name2 === "reconstruct_view") {
@@ -39172,7 +39343,7 @@ async function callTool2(name2, args2, defaults = {}, run2 = runInline) {
   }
   if (name2 === "reconstruct_scaffold") {
     const repo = requiredRepo(args2);
-    const out3 = str2(args2.out) ? resolve17(str2(args2.out)) : join53(repo, "reconstruction");
+    const out3 = str2(args2.out) ? resolve17(str2(args2.out)) : join54(repo, "reconstruction");
     return await withTreeLock(out3, () => withRepoLock(repo, async () => outcome2(await run2({ name: name2, args: args2, repo, out: out3, allowWrite }))));
   }
   const out2 = outPath(args2, defaults);
@@ -39229,10 +39400,10 @@ function inRepoInventory(real, repo, out2) {
   if (!within2(real, root) || real === root) return false;
   const rel2 = relative14(root, real).split(sep11).join("/");
   try {
-    const inv = JSON.parse(readFileSync37(join53(out2, "inventory.json"), "utf8"));
+    const inv = JSON.parse(readFileSync38(join54(out2, "inventory.json"), "utf8"));
     const listed2 = (inv.files ?? []).find((f) => f.path === rel2);
     if (typeof listed2?.hash !== "string" || statSync20(real).size > MAX_READ_BYTES) return false;
-    return sha256Hex(readFileSync37(real)).slice(0, 16) === listed2.hash;
+    return sha256Hex(readFileSync38(real)).slice(0, 16) === listed2.hash;
   } catch {
     return false;
   }
@@ -39264,7 +39435,7 @@ function handleView(args2, out2) {
   } else {
     if (!out2) throw new ToolError("`out` is required when no `inventory_id` is given.");
     try {
-      inv = JSON.parse(readFileSync37(join53(out2, "inventory.json"), "utf8"));
+      inv = JSON.parse(readFileSync38(join54(out2, "inventory.json"), "utf8"));
     } catch (e) {
       throw new ToolError(`unreadable inventory.json in ${out2}: ${e.message}`, { kind: "run_first", hint: "Re-scaffold the tree." });
     }
@@ -39301,7 +39472,7 @@ async function handleScaffold(args2, repo, out2) {
   return {
     repo,
     out: out2,
-    path: join53(out2, "SUMMARY.md"),
+    path: join54(out2, "SUMMARY.md"),
     features: inv.features?.length ?? 0,
     ...copyWarning ? { warning: copyWarning } : {},
     ...opaque.length ? {
@@ -39309,7 +39480,7 @@ async function handleScaffold(args2, repo, out2) {
         status: rea.status,
         compiledArtifacts: opaque.length,
         inspected: rea.artifacts.filter((a) => a.status === "inspected").length,
-        ...rea.status === "unavailable" ? {} : { index: join53(out2, "evidence/rea/INDEX.json") },
+        ...rea.status === "unavailable" ? {} : { index: join54(out2, "evidence/rea/INDEX.json") },
         ...rea.error ? { error: rea.error } : {},
         // Not installed: the agent proposes it — the user decides, this server installs nothing.
         ...rea.status === "unavailable" && reaMode !== "off" ? {
@@ -39358,7 +39529,7 @@ function handleBundle(out2, kind) {
   }
   writeOutput(result, opts);
   const file = kind === "specs" ? "SPECS.md" : kind === "features" ? "FEATURES.md" : "RECONSTRUCTION.md";
-  return { out: out2, path: join53(out2, file), bundle: kind };
+  return { out: out2, path: join54(out2, file), bundle: kind };
 }
 function handleUnknowns(args2, out2, allowWrite) {
   if (Array.isArray(args2.updates) && !allowWrite) {
@@ -39380,7 +39551,7 @@ function handleUnknowns(args2, out2, allowWrite) {
   foldUnknowns(out2, gate);
   return {
     out: out2,
-    path: join53(out2, UNKNOWNS_FILE),
+    path: join54(out2, UNKNOWNS_FILE),
     ok: gate.errors.length === 0,
     ...ledger,
     gate,
@@ -39391,7 +39562,7 @@ function handleRead(args2, out2) {
   const raw = str2(args2.path);
   if (!raw) throw new ToolError("`path` is required \u2014 relative to the tree, or an absolute path inside the tree or the repo.");
   const repo = str2(args2.repo);
-  const target = isAbsolute14(raw) ? raw : join53(out2, raw);
+  const target = isAbsolute14(raw) ? raw : join54(out2, raw);
   let real;
   try {
     real = realpathSync9(target);
@@ -39411,7 +39582,7 @@ function handleRead(args2, out2) {
   if (!st.isFile()) throw new ToolError(`not a file: ${raw}`);
   if (st.size > MAX_READ_BYTES)
     throw new ToolError(`file is too large to read (${st.size} bytes): ${raw}`, { kind: "narrow_request", hint: "Use your own file tool with a byte range." });
-  const text = readFileSync37(real, "utf8");
+  const text = readFileSync38(real, "utf8");
   const lines = (inTree ? text : redactText(basename12(real), text)).split("\n");
   const total = lines.length;
   const start2 = Math.max(1, Math.floor(num2(args2.start_line) ?? 1));
@@ -39988,21 +40159,21 @@ function str3(v) {
 var DECLARED = new Set([...TOOLS2, ...WRITE_TOOLS].map((t) => t.name));
 
 // src/mcp/resources.ts
-import { existsSync as existsSync24, readdirSync as readdirSync9, readFileSync as readFileSync38, realpathSync as realpathSync10, statSync as statSync21 } from "fs";
-import { basename as basename13, dirname as dirname11, join as join54, resolve as resolve18, sep as sep12 } from "path";
+import { existsSync as existsSync24, readdirSync as readdirSync10, readFileSync as readFileSync39, realpathSync as realpathSync10, statSync as statSync21 } from "fs";
+import { basename as basename13, dirname as dirname11, join as join55, resolve as resolve18, sep as sep12 } from "path";
 import { fileURLToPath as fileURLToPath4 } from "url";
 var SKILL_NAME = "reconstruct";
 var URI_SCHEME = "skill://";
 function resolveSkillRoot(moduleDir) {
   const here = moduleDir ?? dirname11(fileURLToPath4(import.meta.url));
   const candidates = [resolve18(here, ".."), resolve18(here, "..", "skills", SKILL_NAME), resolve18(here, "..", "..", "skills", SKILL_NAME)];
-  return candidates.find((dir) => existsSync24(join54(dir, "SKILL.md")));
+  return candidates.find((dir) => existsSync24(join55(dir, "SKILL.md")));
 }
 function listResources(moduleDir) {
   const root = resolveSkillRoot(moduleDir);
   if (!root) return [];
   const out2 = [describe(root, "SKILL.md", `${SKILL_NAME}: the skill`)];
-  const refDir = join54(root, "references");
+  const refDir = join55(root, "references");
   if (!existsSync24(refDir)) return out2;
   for (const rel2 of walkMarkdown(refDir, "references")) {
     out2.push(describe(root, rel2, `${SKILL_NAME} reference: ${basename13(rel2, ".md")}`));
@@ -40011,9 +40182,9 @@ function listResources(moduleDir) {
 }
 function walkMarkdown(dir, prefix) {
   const out2 = [];
-  for (const entry2 of readdirSync9(dir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
-    const rel2 = join54(prefix, entry2.name);
-    if (entry2.isDirectory()) out2.push(...walkMarkdown(join54(dir, entry2.name), rel2));
+  for (const entry2 of readdirSync10(dir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+    const rel2 = join55(prefix, entry2.name);
+    if (entry2.isDirectory()) out2.push(...walkMarkdown(join55(dir, entry2.name), rel2));
     else if (entry2.name.endsWith(".md")) out2.push(rel2);
   }
   return out2;
@@ -40038,7 +40209,7 @@ function readResource(uri, moduleDir) {
     throw new ResourceError(`resource path escapes the skill root: ${uri}`);
   }
   if (!statSync21(targetReal).isFile()) throw new ResourceError(`not a file: ${uri}`);
-  return { uri, mimeType: "text/markdown", text: readFileSync38(targetReal, "utf8") };
+  return { uri, mimeType: "text/markdown", text: readFileSync39(targetReal, "utf8") };
 }
 var ResourceError = class extends Error {
 };
@@ -40049,14 +40220,14 @@ function describe(root, rel2, fallbackTitle) {
     title: fallbackTitle,
     mimeType: "text/markdown"
   };
-  const summary = firstProse(join54(root, rel2));
+  const summary = firstProse(join55(root, rel2));
   if (summary) decl.description = summary;
   return decl;
 }
 function firstProse(file) {
   let text;
   try {
-    text = readFileSync38(file, "utf8");
+    text = readFileSync39(file, "utf8");
   } catch {
     return void 0;
   }
@@ -40929,11 +41100,11 @@ function parseArgs(argv) {
   const granularity = oneOf2("granularity", raw.granularity ?? "coarse", ["coarse", "fine"]);
   const rea = oneOf2("rea", raw.rea ?? "auto", ["auto", "on", "off"]);
   const out2 = resolve19(
-    raw.out ?? (standalone || check || verify || review || unknowns || brainstorm || orchestrate ? process.cwd() : scratch ? join55(process.cwd(), "reconstruction") : join55(repo, "reconstruction"))
+    raw.out ?? (standalone || check || verify || review || unknowns || brainstorm || orchestrate ? process.cwd() : scratch ? join56(process.cwd(), "reconstruction") : join56(repo, "reconstruction"))
   );
   const analyzesRepo = !standalone && !scratch && !check && !verify && !review && !unknowns && !brainstorm && !orchestrate && !mcp && !raw.compare && !installRea2;
   if (analyzesRepo && realOrResolved(out2) === realOrResolved(repo)) {
-    fail(`--out must not be the repository root (${repo}) \u2014 pick a subdirectory such as ${join55(repo, "reconstruction")}`);
+    fail(`--out must not be the repository root (${repo}) \u2014 pick a subdirectory such as ${join56(repo, "reconstruction")}`);
   }
   const positive2 = (key) => {
     if (raw[key] === void 0) return void 0;
@@ -41061,7 +41232,7 @@ ${result.cases.map((c2) => `${c2.id}: ${c2.status}${c2.reason ? ` \u2014 ${c2.re
   }
   if (opts.unknowns) {
     try {
-      const ledger = opts.apply ? applyUnknownUpdates(opts.out, JSON.parse(readFileSync39(resolve19(opts.apply), "utf8"))) : ensureUnknowns(opts.out);
+      const ledger = opts.apply ? applyUnknownUpdates(opts.out, JSON.parse(readFileSync40(resolve19(opts.apply), "utf8"))) : ensureUnknowns(opts.out);
       process.stdout.write((opts.json ? JSON.stringify(ledger, null, 2) : formatUnknowns(ledger)) + "\n");
       const gate = { errors: [], warnings: [] };
       foldUnknowns(opts.out, gate);
@@ -41184,7 +41355,7 @@ Then fold the returned fragments in yourself (single serial reducer) and run the
 `
       );
     } else {
-      process.stdout.write(`Follow ${join55(opts.out, "orchestration", "RUNBOOK.md")} sequentially (the eco path).
+      process.stdout.write(`Follow ${join56(opts.out, "orchestration", "RUNBOOK.md")} sequentially (the eco path).
 `);
     }
     if (!opts.phase && workflows.length === 0 && !opts.eco) {
@@ -41240,7 +41411,7 @@ Then fold the returned fragments in yourself (single serial reducer) and run the
       ...effOpts.specs ? [`  specs:    SPECS.md (whole spec, source stripped)`] : [],
       ...effOpts.merge ? [`  merged:   RECONSTRUCTION.md (whole tree in one file)`] : [],
       `  output:   ${effOpts.out}`,
-      `  next:     read ${join55(effOpts.out, "SUMMARY.md")} to orient, then ${join55(effOpts.out, effOpts.merge ? "RECONSTRUCTION.md" : "REBUILD.md")}`
+      `  next:     read ${join56(effOpts.out, "SUMMARY.md")} to orient, then ${join56(effOpts.out, effOpts.merge ? "RECONSTRUCTION.md" : "REBUILD.md")}`
     ];
     process.stderr.write(lines2.join("\n") + "\n");
     return;
@@ -41320,7 +41491,7 @@ Then fold the returned fragments in yourself (single serial reducer) and run the
     `  output:   ${opts.out}`,
     // Orient from SUMMARY.md, not inventory.json: same picture, a fraction of the
     // tokens (inventory.json carries one entry per analyzed file).
-    `  next:     read ${join55(opts.out, "SUMMARY.md")} to orient, then ${join55(opts.out, opts.merge ? "RECONSTRUCTION.md" : "REBUILD.md")}`
+    `  next:     read ${join56(opts.out, "SUMMARY.md")} to orient, then ${join56(opts.out, opts.merge ? "RECONSTRUCTION.md" : "REBUILD.md")}`
   ];
   process.stderr.write(lines.join("\n") + "\n");
 }

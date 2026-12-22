@@ -30,6 +30,10 @@ proven**. Three files carry it, all inside `<OUT>`:
   id. Cite ids as `evidenceRef` in verdicts and as `evidence` in unknowns — they resolve only if
   the inventory recorded them.
 - **Line-precise.** Routes carry their declaration line; the PRD route tables show `file:line`.
+- **Checked in the prose too.** `--check` fails on a `path:line` in any document that points past
+  the end of the cited file (`RC062_WRONG_LINE`) and warns on a file the analyzer never saw
+  (`RC063_UNKNOWN_FILE`). It cannot tell whether an existing line shows the claim: that is the
+  adjudicator's job.
 - **Freshness.** `source.hash` is the cited file's content hash at scaffold time.
   `--check --repo <REPO>` re-hashes every cited file and warns on stale evidence (code that
   changed after the tree was generated): re-run the analyzer into a scratch dir, then re-verify.

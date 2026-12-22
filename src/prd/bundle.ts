@@ -237,6 +237,12 @@ export function mergeFeatures(artifacts: Artifact[], inv: Inventory, opts: Optio
     const relPath = `features/${f.slug}/PRD.md`;
     if (have.has(relPath)) sections.push({ relPath, title: f.name, anchor: `feature-${f.slug}` });
   }
+  // PRDs the author split out or renamed are not in the inventory; they are features all the same.
+  const listed = new Set(sections.map((s) => s.relPath));
+  for (const relPath of [...have].filter((p) => /^features\/.+\/PRD\.md$/.test(p) && !listed.has(p)).sort()) {
+    const slug = relPath.slice("features/".length, -"/PRD.md".length);
+    sections.push({ relPath, title: slug, anchor: `feature-${slugify(slug)}` });
+  }
 
   const parts: string[] = [];
   parts.push(`# ${inv.repoName} — Features`);

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CheckResult } from "./check.js";
 import { canonicalJson, loadExternalEvidence, NO_EXTERNAL_EVIDENCE, sha256Hex } from "./evidence.js";
-import { isSectionHeading } from "./prd/markdown.js";
+import { fencedLines, isSectionHeading } from "./prd/markdown.js";
 import type {
   ClaimEvidencePair,
   ConfidenceKind,
@@ -16,6 +16,7 @@ import type {
   VerifyResult,
   VerifyWorklist,
 } from "./types.js";
+import { prdUnits } from "./units.js";
 
 // Bounds the requirement-verification loop (claim↔evidence pairs per run).
 export const VERIFY_MAX = 60;
@@ -50,6 +51,10 @@ function overlap(query: string[], hay: Set<string>): number {
   return n;
 }
 
+// Scripts written without spaces: `tokens` sees no word in them, so a Japanese
+// or Thai requirement was skipped as a trivial line and never verified.
+const UNSPACED_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Khmer}\p{Script=Lao}\p{Script=Myanmar}]{4,}/u;
+
 // Pull the requirement list-items out of a feature PRD's Functional requirements
 // + Acceptance criteria sections. Scaffold callouts (`> 🧠 …` / "fill this in")
 // and trivial lines are skipped — those aren't real requirements.
@@ -67,8 +72,51 @@ function requirements(prd: string): string[] {
     if (!m) continue;
     const text = m[1]!.replace(/^\[[ xX]\]\s*/, "").trim();
     if (!text || text.startsWith("🧠") || /fill this in/i.test(text)) continue;
-    if (tokens(text).length < 2) continue;
+    if (tokens(text).length < 2 && !UNSPACED_RE.test(text)) continue;
     out.push(text);
+  }
+  return out;
+}
+
+/**
+ * Lines under the requirement headings that state something and are not list
+ * items: a paragraph, or a table row. `requirements` does not see them, so
+ * `--verify` never offers them and the gate cannot tell an invented one from a
+ * real one. Headings, quotes, code, `_notes_`, an intro ending in ":" and the
+ * continuation of a list item are not requirements of their own.
+ */
+export function unverifiableLines(prd: string): string[] {
+  const out: string[] = [];
+  let inSection = false;
+  let inItem = false;
+  let header = true;
+  for (const { line: raw, code } of fencedLines(prd)) {
+    const line = raw.trim();
+    if (!code && /^##\s/.test(line)) {
+      inSection = CLAIM_SECTIONS.some((h) => isSectionHeading(line, h));
+      inItem = false;
+      continue;
+    }
+    if (!inSection || code) continue;
+    const row = line.startsWith("|");
+    if (!row) header = true;
+    if (line === "") {
+      inItem = false;
+      continue;
+    }
+    if (/^(?:[-*+]|\d+[.)])\s/.test(line)) {
+      inItem = true;
+      continue;
+    }
+    if (inItem || /^\s/.test(raw) || /^[#>]/.test(line) || /^_.*_$/.test(line) || line.endsWith(":")) continue;
+    if (row) {
+      // `| # | Requirement |` and `| --- | --- |` head the table; the rest are rows.
+      if (header || /^\|[\s|:-]+\|?$/.test(line)) {
+        header = false;
+        continue;
+      }
+    }
+    out.push(line);
   }
   return out;
 }
@@ -102,6 +150,16 @@ function featureEvidence(f: any): Ev[] {
   for (const i of f.interfaces ?? []) out.push({ ref: `interface ${i}`, text: String(i) });
   for (const e of f.entities ?? []) out.push({ ref: `entity ${e}`, text: String(e) });
   return out;
+}
+
+/** The same evidence for a PRD no inventory feature stands behind: the whole capture. */
+function wholeEvidence(inv: Inventory): Ev[] {
+  return featureEvidence({
+    files: (inv.files ?? []).map((f) => f.path),
+    routes: inv.routes,
+    interfaces: (inv.interfaces ?? []).map((i) => i.path),
+    entities: (inv.dataModel ?? []).map((e) => e.entity),
+  });
 }
 
 // Phase A (pure) — derive the requirement↔evidence worklist WITHOUT writing any
@@ -141,11 +199,12 @@ function derivePairs(outDir: string): ScoredPair[] {
   }
   const pairs: ScoredPair[] = [];
   let n = 0;
-  for (const f of inv.features ?? []) {
-    const prdPath = join(outDir, "features", f.slug, "PRD.md");
-    if (!existsSync(prdPath)) continue;
-    const reqs = requirements(readFileSync(prdPath, "utf8"));
-    const ev = featureEvidence(f);
+  // A PRD the author split out or renamed has no feature of its own to be judged
+  // against, so it is offered everything the analyzer captured.
+  let whole: Ev[] | undefined;
+  for (const { slug, prd, feature } of prdUnits(outDir, inv)) {
+    const reqs = requirements(prd);
+    const ev = feature ? featureEvidence(feature) : (whole ??= wholeEvidence(inv));
     const evTok = ev.map((e) => ({ e, hay: new Set(tokens(e.text)) }));
     for (const req of reqs) {
       n++;
@@ -153,21 +212,22 @@ function derivePairs(outDir: string): ScoredPair[] {
       const ranked = evTok.map(({ e, hay }) => ({ e, s: overlap(qt, hay) })).sort((a, b) => b.s - a.s);
       const top = ranked.filter((x, i) => i === 0 || x.s > 0).slice(0, 3);
       const best = top[0];
-      const evidenceRef = best && best.s > 0 ? best.e.ref : ev.length ? `feature ${f.slug}` : `feature ${f.slug} (no captured evidence)`;
+      const evidenceRef = best && best.s > 0 ? best.e.ref : ev.length ? `feature ${slug}` : `feature ${slug} (no captured evidence)`;
       const digest =
         (top.some((x) => x.s > 0) ? top.filter((x) => x.s > 0) : ranked.slice(0, 4))
           .map((x) => x.e.ref)
           .join(" · ")
           .slice(0, 600) ||
-        f.description ||
-        f.name;
+        feature?.description ||
+        feature?.name ||
+        slug;
       pairs.push({
         claimId: `C${n}`,
         claim: req.slice(0, 400),
-        feature: f.slug,
+        feature: slug,
         evidenceRef,
         digest,
-        fingerprint: claimFingerprint({ feature: f.slug, fullClaim: req, evidenceRef, digest }),
+        fingerprint: claimFingerprint({ feature: slug, fullClaim: req, evidenceRef, digest }),
         score: best ? best.s : 0,
       });
     }
@@ -587,6 +647,8 @@ export function reduceVerdicts(verdicts: Verdict[], inv?: Inventory, external?: 
   };
 }
 
+const previewIds = (ids: string[]): string => `${ids.slice(0, 6).join(", ")}${ids.length > 6 ? ", …" : ""}`;
+
 // Fold the requirement-verification ledger into a `--check` result when
 // `--semantic` is set. Strictly additive on the structural gate, and trustless on
 // the ledger: the pass/fail is RE-REDUCED from `verdicts[]` (each citation
@@ -666,6 +728,15 @@ export function foldSemantic(outDir: string, check: CheckResult, opts: { allowUn
   } catch {
     // no readable inventory — nothing to cover; every uncovered claim reads as never-offered
   }
+  const claimed = new Set(derived.map((p) => p.feature));
+  const inv = readInventoryIfPresent(outDir);
+  const mute = inv ? prdUnits(outDir, inv).filter((u) => !claimed.has(u.slug) && unverifiableLines(u.prd).length > 0) : [];
+  if (mute.length) {
+    skip(
+      `--semantic: ${mute.length} feature PRD(s) state requirements the gate cannot verify (${previewIds(mute.map((u) => u.slug))}) — ` +
+        `write each one as a \`-\` or \`1.\` list item under "Functional requirements" or "Acceptance criteria", then re-run --verify`,
+    );
+  }
   const all: ClaimEvidencePair[] = capPairs(outDir, derived, Number.MAX_SAFE_INTEGER).worklist.pairs;
   const offeredIds = new Set(capPairs(outDir, derived, capUsedFor(outDir)).worklist.pairs.map((p) => p.claimId));
   // CONTENT binding. Ids alone are not coverage: `claimId` is an ordinal, so an
@@ -704,11 +775,7 @@ export function foldSemantic(outDir: string, check: CheckResult, opts: { allowUn
   const uncovered = all.filter((p) => !accounted.has(p.claimId));
   const dropped = uncovered.filter((p) => offeredIds.has(p.claimId));
   const neverOffered = uncovered.filter((p) => !offeredIds.has(p.claimId));
-  const preview = (ps: ClaimEvidencePair[]): string => {
-    const ids = ps.map((p) => p.claimId);
-    return `${ids.slice(0, 6).join(", ")}${ids.length > 6 ? ", …" : ""}`;
-  };
-  const previewIds = (ids: string[]): string => `${ids.slice(0, 6).join(", ")}${ids.length > 6 ? ", …" : ""}`;
+  const preview = (ps: ClaimEvidencePair[]): string => previewIds(ps.map((p) => p.claimId));
   if (orphanIds.length) {
     skip(
       `--semantic: ${orphanIds.length} adjudicated verdict(s) judge requirements the PRDs no longer contain ` +

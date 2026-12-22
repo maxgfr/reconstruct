@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CheckResult } from "./check.js";
 import type { Inventory, ReviewCategory, ReviewFinding, ReviewResult, ReviewSeverity, ReviewUnit, ReviewWorklist } from "./types.js";
+import { prdUnits } from "./units.js";
 
 // The architecture docs every feature PRD's contract hangs off — a change to any
 // of them can regress every feature, so they fold into one shared `archHash`.
@@ -53,11 +54,7 @@ function currentBaseline(outDir: string): ContentBaseline | null {
     return null;
   }
   const features: ContentBaseline["features"] = [];
-  for (const f of inv.features ?? []) {
-    const prdPath = join(outDir, "features", f.slug, "PRD.md");
-    if (!existsSync(prdPath)) continue;
-    features.push({ feature: f.slug, prdHash: sha256(readFileSync(prdPath, "utf8")) });
-  }
+  for (const u of prdUnits(outDir, inv)) features.push({ feature: u.slug, prdHash: sha256(u.prd) });
   return { archHash: archHash(outDir), features };
 }
 
@@ -108,17 +105,15 @@ export function runReview(outDir: string): ReviewWorklist {
 
   const units: ReviewUnit[] = [];
   const changedSet: string[] = [];
-  for (const f of inv.features ?? []) {
-    const prdPath = join(outDir, "features", f.slug, "PRD.md");
-    if (!existsSync(prdPath)) continue;
-    const prdHash = sha256(readFileSync(prdPath, "utf8"));
-    const priorHash = prior?.units.get(f.slug);
+  for (const u of prdUnits(outDir, inv)) {
+    const prdHash = sha256(u.prd);
+    const priorHash = prior?.units.get(u.slug);
     const changed = priorHash !== undefined && priorHash !== prdHash;
     // A feature absent from the prior round (split/added since) must be reviewed.
     const isNew = prior !== null && priorHash === undefined;
     const needsReview = prior === null || archChanged || changed || isNew;
-    if (needsReview) changedSet.push(f.slug);
-    units.push({ feature: f.slug, prdHash, archHash: arch, needsReview, findings: [] });
+    if (needsReview) changedSet.push(u.slug);
+    units.push({ feature: u.slug, prdHash, archHash: arch, needsReview, findings: [] });
   }
 
   const worklist: ReviewWorklist = {

@@ -42,6 +42,26 @@ function localVars(src: string, re: RegExp): Set<string> {
   return new Set([...src.matchAll(re)].map((m) => m[1] as string));
 }
 
+/** A plain name or a one-level property read: `route`, `route.path`. */
+const NAME_OR_PROP_RE = /^(?:(\w+)\s*\.\s*)?(\w+)$/;
+
+/**
+ * The `{ path: "/auth", route: authRoute }` rows behind a table-driven mount
+ * (`routes.forEach((r) => router.use(r.path, r.route))`, destructured or not):
+ * every object in the file that carries both keys, in either order. Empty when
+ * the two arguments do not read two properties of the same row.
+ */
+function tableMounts(src: string, pathArg: string, routerArg: string): Array<{ prefix: string; router: string }> {
+  const p = NAME_OR_PROP_RE.exec(pathArg);
+  const r = NAME_OR_PROP_RE.exec(routerArg);
+  if (!p || !r || p[1] !== r[1] || p[2] === r[2]) return [];
+  const path = String.raw`\b${p[2]}\s*:\s*(?<q>["'\`])(?<prefix>/[^"'\`]*)\k<q>`;
+  const router = String.raw`\b${r[2]}\s*:\s*(?<router>\w+)`;
+  return [`${path}[^{}]*?,\\s*${router}`, `${router}\\s*,[^{}]*?${path}`].flatMap((re) =>
+    [...src.matchAll(new RegExp(re, "g"))].map((m) => ({ prefix: m.groups?.prefix ?? "", router: m.groups?.router ?? "" })),
+  );
+}
+
 /**
  * A route path, as opposed to a settings key: `app.get("env")` with one string
  * argument is Express's settings getter, so only "/…" and "*" count.
@@ -85,9 +105,7 @@ export const expressAdapter: RouteAdapter = {
         const literal = stringValue(first, consts);
         const list = literal === undefined && LITERAL_ARRAY_RE.test(first);
         const prefixes = literal !== undefined ? [literal] : list ? [...first.matchAll(/(["'`])([^"'`]*)\1/g)].map((p) => p[2] as string) : [""];
-        // Every argument after the path may be the router — middleware
-        // (`use("/api", auth, r)`) simply resolves to no mountable node.
-        for (const arg of literal !== undefined || list ? call.args.slice(1) : call.args) {
+        const mountAt = (arg: string, at: string[]): boolean => {
           const imported = argumentBinding(arg, bindings);
           let target: string | null = null;
           if (imported) {
@@ -97,8 +115,15 @@ export const expressAdapter: RouteAdapter = {
             if (target && imported.exported !== DEFAULT_EXPORT && instancesByFile.get(target)?.has(imported.exported))
               target = `${target}::${imported.exported}`;
           } else if (instances.has(arg)) target = `${path}::${arg}`;
-          if (target) for (const prefix of prefixes) uses.push({ file: path, receiver: m[1] as string, prefix, target });
-        }
+          if (target) for (const prefix of at) uses.push({ file: path, receiver: m[1] as string, prefix, target });
+          return target !== null;
+        };
+        // Every argument after the path may be the router — middleware
+        // (`use("/api", auth, r)`) simply resolves to no mountable node.
+        let mounted = false;
+        for (const arg of literal !== undefined || list ? call.args.slice(1) : call.args) mounted = mountAt(arg, prefixes) || mounted;
+        if (!mounted && literal === undefined && !list && call.args.length > 1)
+          for (const row of tableMounts(src, first, call.args[call.args.length - 1] ?? "")) mountAt(row.router, [row.prefix]);
       }
     }
     const localTargets = new Set(uses.map((u) => u.target).filter((t) => t.includes("::")));

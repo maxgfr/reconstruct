@@ -30,7 +30,9 @@ yours.
 | Compare a rebuilt program with the original on local cases | **behavior** | Inspect the fixture and obtain command-execution authorization first | [behavior-compare.md](references/behavior-compare.md) |
 
 Use the **absolute path** to `scripts/analyze.mjs` inside the installed skill folder. `--help`
-lists every flag. Skip the skill for tiny single-file scripts, or when the user wants a running
+lists every flag. The greenfield path records **decisions the user makes**; when the idea needs
+market, open-source or documentation research behind each requirement, use the `construct` skill
+instead. Skip the skill for tiny single-file scripts, or when the user wants a running
 app now rather than a plan. It reads **source** repositories. For what the source does not show
 (vendored binaries, `.wasm`, an `.asar` or APK, a shipped bundle, a target with no source at
 all), pair it with the **rea** reverse-engineering MCP server when available and cite its

@@ -16,7 +16,7 @@ The user invokes the skill once and expects a finished, buildable tree out the o
 
 | Layer | Command | Judges | Cost |
 | --- | --- | --- | --- |
-| **1 — structure** | `--check` | Is the tree well-formed? No unresolved `🧠`/placeholders, every spine section present and non-empty, architecture docs carry their contract, references resolve. | Deterministic, instant |
+| **1 — structure** | `--check` | Is the tree well-formed? No unresolved `🧠`/placeholders, every spine section present and non-empty, no `path:line` past the end of its file, architecture docs carry their contract, references resolve. | Deterministic, instant |
 | **2 — substance** | *you*, against [`ai-review-rubric.md`](./ai-review-rubric.md) | Is the prose actually **buildable**? The nine checks. `--review` is only the ledger around your judgement — it does not reason. | One agent per changed unit |
 
 Run layer 1 first: there is no point reasoning about substance while callouts are still

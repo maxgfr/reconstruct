@@ -134,6 +134,10 @@ order, or when its honest name needs an "and".
 **Merge** into a neighbour (or Core) when it has a single story with no entity or route of its
 own, or is pure glue (re-exports, wiring). Config-only groups fold into project-setup.
 
+A split or renamed PRD lives in its own `features/<slug>/PRD.md`; leave `inventory.json` alone.
+`--review`, `--verify` and the final gate read the PRDs on disk, and `--check` names a feature
+left without one. Update the list in `REBUILD.md` and `00-overview/PRD.md` to match.
+
 Every distinct capability earns its own PRD. Link each feature to its interfaces, data and
 components.
 
