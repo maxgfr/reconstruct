@@ -28,7 +28,7 @@
 //     --repo     optional; also run the code path and check structural convergence
 //     --locales  optional; override the expected locale set (default: plan.i18n.locales)
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -88,17 +88,10 @@ function run(args) {
   execFileSync("node", [analyzer, ...args], { stdio: ["ignore", "ignore", "inherit"] });
 }
 
-/** Run the analyzer and capture stderr (where the run summary + warnings land). */
+/** Run the analyzer and capture stderr, where the summary and the warnings land on success too. */
 function runCapture(args) {
-  try {
-    const stdout = execFileSync("node", [analyzer, ...args], {
-      stdio: ["ignore", "pipe", "pipe"],
-      encoding: "utf8",
-    });
-    return { code: 0, stdout, stderr: "" };
-  } catch (e) {
-    return { code: e.status ?? 1, stdout: e.stdout ?? "", stderr: e.stderr ?? "" };
-  }
+  const r = spawnSync("node", [analyzer, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return { code: r.status ?? 1, stderr: `${r.stderr ?? ""}${r.error ? r.error.message : ""}` };
 }
 
 function readInventory(dir) {
