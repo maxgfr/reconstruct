@@ -15,6 +15,20 @@ updates:
     groups:
       dev-dependencies:
         patterns: ["*"]
+    ignore:
+      # Types follow the oldest Node the toolchain supports, not the newest one.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # These need Node >= 26.13; the release job runs 24. CI never runs them, so
+      # a green pull request proves nothing: raise the release job's Node first.
+      - dependency-name: semantic-release
+        versions: [">=26"]
+      - dependency-name: "@semantic-release/changelog"
+        versions: [">=8"]
+      - dependency-name: "@semantic-release/exec"
+        versions: [">=8"]
+      - dependency-name: "@semantic-release/git"
+        versions: [">=12"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
