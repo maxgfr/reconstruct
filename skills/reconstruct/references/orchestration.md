@@ -11,9 +11,7 @@ changes. `--phase` without its worklist exits 2 and names the command that makes
 | `review-verify` | `REVIEW.json` | verifier |
 | `adjudicate` | `VERIFY.todo.json` | adjudicator |
 
-Before you start any of them, append to every file in `agents/` the rule on text from the target, word
-for word, and the rule on secret values, both from `SKILL.md`. The engine does not write them there, and
-the workflow file only tells an agent to read its contract.
+Every contract contains the rule on text from the target and the rule on secret values.
 
 `--list` prints items, batch size and agents per phase: one agent per PRD for drafts and reviews, one per
 four items for the other two. Above 40 agents the batch grows instead, and the output says so.
@@ -37,9 +35,8 @@ blocker tries to refute it. D. You write `findings.json`. E. `--review --apply f
 
 ## Phase 3: adjudication
 
-One adjudicator per batch of pairs. Two corrections to the generated contract: a `gap` verdict does fail
-the final gate, and each verdict also needs an `authority`
-([verify-playbook.md](./verify-playbook.md)).
+One adjudicator per batch of pairs. What you do with a `gap`:
+[verify-playbook.md](./verify-playbook.md).
 
 ## Merge
 

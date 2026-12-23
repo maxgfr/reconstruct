@@ -30,7 +30,7 @@ export interface BuiltWorklist {
 }
 const VALID: VerdictKind[] = ["supported", "partial", "refuted", "unsupported"];
 const VALID_CONFIDENCE: ConfidenceKind[] = ["confirmed", "inferred", "gap"];
-const VALID_AUTHORITY: EvidenceAuthority[] = ["source", "test", "config", "manifest", "doc", "plan", "analyzer", "agent"];
+export const VALID_AUTHORITY: EvidenceAuthority[] = ["source", "test", "config", "manifest", "doc", "plan", "analyzer", "agent"];
 
 // The feature-PRD sections whose list items are testable requirements/claims.
 const CLAIM_SECTIONS = ["## Functional requirements", "## Acceptance criteria"];
