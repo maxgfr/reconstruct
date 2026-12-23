@@ -131,8 +131,8 @@ Fidelity defaults are derived (override with `--fidelity`):
 | redesign + light | `embed` |
 | redesign + complex | `describe` |
 
-> Translations, schema, and config are **always** copied into `data/` verbatim,
-> regardless of fidelity — you can't faithfully "rewrite" data.
+> Translations, schema, and config are **always** copied into `data/` verbatim (recognized
+> secret values are redacted), regardless of fidelity — you can't faithfully "rewrite" data.
 
 ## Standalone CLI
 
@@ -196,8 +196,8 @@ node scripts/analyze.mjs --check --out ./my-app/reconstruction
 
 It exits non-zero on the structural failures — unresolved `🧠` callouts or `fill this in`
 placeholders, a feature that references an undocumented entity/operation, a feature PRD
-missing its spine, an uncovered locale, and a **gutted** data model / interface surface /
-feature PRD (an emptied contract fails too, not just a callout-laden one).
+missing its spine, and a **gutted** data model / interface surface / feature PRD (an emptied
+contract fails too, not just a callout-laden one). An uncovered locale is a warning.
 
 `--check` covers structure; the **ten contract categories** a PRD must actually carry —
 field-level data model, fully-enumerated enums, operation & write contracts (a public write
@@ -257,7 +257,8 @@ by default — the cap is reported on stdout, in `VERIFY.md`, and as `coverage` 
 
 A normal `--repo`/`--scratch` run **re-renders every document**, so pointing one at a tree you
 have already enriched would destroy the prose. The CLI detects an enriched tree — a document
-whose `🧠` callouts are all resolved, or a `REVIEW.json`/`VERIFY.json` ledger — and refuses:
+whose `🧠` callouts are all resolved, a generated document edited since, or a
+`REVIEW.json`/`VERIFY.json` ledger — and refuses:
 
 ```
 <out> already holds an ENRICHED reconstruction — re-running the analyzer would overwrite it.
@@ -349,7 +350,7 @@ target.
 
 ### Resources — the skill's own documentation
 
-`SKILL.md` and all 46 `references/*.md` — including the 22 per-stack cheat-sheets under `references/stack-guides/` — are served under `skill://`, read off
+`SKILL.md` and all 37 `references/*.md` — including the 22 per-stack cheat-sheets under `references/stack-guides/` — are served under `skill://`, read off
 disk at request time — so a documentation fix reaches every client without a
 rebuild.
 
@@ -390,7 +391,7 @@ node scripts/analyze.mjs --scratch --plan plan.json --out ./reconstruction --lev
 ```
 
 `plan.json` is an intermediate artifact the agent generates from your answers. You *can*
-hand-write one if you prefer — the schema and a worked example are in
+hand-write one if you prefer — the schema is in
 [`references/scratch-plan-schema.md`](./skills/reconstruct/references/scratch-plan-schema.md).
 
 Greenfield collapses two axes — mode is always `scratch`, fidelity is forced to `describe`
@@ -413,7 +414,7 @@ the interview is never clobbered. Add `--tdd` (here or in any mode) to make ever
 `REBUILD.md` drive the build **test-first** (red → green → refactor).
 
 - **The interview:** [`references/scratch-playbook.md`](./skills/reconstruct/references/scratch-playbook.md)
-- **The `plan.json` contract + example:** [`references/scratch-plan-schema.md`](./skills/reconstruct/references/scratch-plan-schema.md)
+- **The `plan.json` contract:** [`references/scratch-plan-schema.md`](./skills/reconstruct/references/scratch-plan-schema.md)
 - **A full worked plan:** [`tests/fixtures/scratch-plan/example.plan.json`](./tests/fixtures/scratch-plan/example.plan.json)
   (`pnpm run parity` renders this plan and checks it is buildable-by-construction; pass
   `-- --repo <repo>` to also check the code path and the from-scratch path converge).

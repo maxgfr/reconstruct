@@ -76,9 +76,8 @@ Once installed, just ask your agent:
 
 The agent follows [`SKILL.md`](./skills/reconstruct/SKILL.md): it confirms the inputs (target repo, mode,
 level, fidelity, output dir), runs the analyzer, reads the generated output, and enriches
-the PRDs — resolving the fill-in markers the script leaves behind. Those markers come in
-two forms: `_italic placeholders_` in **light** level, and `> 🧠 **For the AI agent:**`
-callouts in **complex** level / **redesign** mode.
+the PRDs — resolving the fill-in markers the script leaves behind. Those markers are
+`> 🧠 **For the AI agent:**` callouts and `_italic placeholders_`, at both levels.
 
 ### Standalone CLI
 
@@ -106,7 +105,7 @@ field in `package.json`), so `npx reconstruct --help` works too.
 | `--fidelity <mode>` | `mirror` \| `embed` \| `describe` | derived from mode+level | How real code is carried into the PRDs (see below). |
 | `--granularity <g>` | `coarse` \| `fine` | `coarse` | Feature grouping. `coarse` folds trivial, route-less single-file groups into Core; `fine` keeps them split. |
 | `--rea <mode>` | `auto` \| `on` \| `off` | `auto` | After the scaffold, inspect the repo's compiled artifacts (`.so`, `.dll`, `.wasm`, `.asar`, APK, …) with the [rea](https://github.com/morluto/rea) MCP server, statically, into `evidence/rea/`. `auto` runs it when it is installed (`REA_BIN`, else `rea` on `PATH`); `on` fails when it is missing; `off` never spawns it. See [rea underneath](#rea-underneath). |
-| `--install-rea` | flag | off | Offer to install [rea](https://github.com/morluto/rea): prints what it is and the exact command (`npm install --global rea-agents`), warns on an unsupported Node, then asks. Already installed: says so and changes nothing. Without a terminal it runs nothing unless `--yes`. Exits 0 (installed / already there), 1 (install failed), 2 (not confirmed). See [Installing rea](#installing-rea). |
+| `--install-rea` | flag | off | Offer to install [rea](https://github.com/morluto/rea): prints what it is and the exact command (`npm install --global rea-agents@6.10.1`), warns on an unsupported Node, then asks. Already installed: says so and changes nothing. Without a terminal it runs nothing unless `--yes`. Exits 0 (installed / already there), 1 (install failed), 2 (not confirmed). See [Installing rea](#installing-rea). |
 | `--yes` | flag | off | With `--install-rea` only: confirmed up front — install without prompting. For an agent, only after the user agreed. |
 | `--scratch` | flag | off | **Greenfield** mode: build from a `plan.json` interview instead of a repo. Forces `mode=scratch`, `fidelity=describe`; `--repo` is not used. See [From scratch](#from-scratch-greenfield). |
 | `--plan <path>` | path | — | The `plan.json` driving `--scratch` (required with it). Schema: [`references/scratch-plan-schema.md`](./skills/reconstruct/references/scratch-plan-schema.md). |
@@ -156,7 +155,7 @@ of source code. The two front-ends converge on one `Inventory` and one renderer,
 greenfield build plan and a reverse-engineered one are structurally identical.
 
 **Who writes `plan.json`?** The **agent** does — you never hand-author it. When you ask your
-agent to build something from scratch, it follows the `## From scratch` procedure in
+agent to build something from scratch, it follows
 [`SKILL.md`](./skills/reconstruct/SKILL.md) and the interview method in
 [`references/scratch-playbook.md`](./skills/reconstruct/references/scratch-playbook.md):
 
@@ -166,8 +165,9 @@ agent to build something from scratch, it follows the `## From scratch` procedur
 2. **Capture** — as decisions crystallize it writes `CONTEXT.md` (the glossary) and, sparingly,
    ADRs under `docs/adr/`.
 3. **`plan.json`** — it serializes the resolved interview into a `plan.json` (the structured
-   transcript). This is an **intermediate artifact the agent generates**; the schema and a
-   worked example live in [`references/scratch-plan-schema.md`](./skills/reconstruct/references/scratch-plan-schema.md)
+   transcript). This is an **intermediate artifact the agent generates**; the schema lives
+   in [`references/scratch-plan-schema.md`](./skills/reconstruct/references/scratch-plan-schema.md), with a worked
+   plan in [`tests/fixtures/scratch-plan/example.plan.json`](./tests/fixtures/scratch-plan/example.plan.json),
    if you'd rather hand-write or tweak one.
 4. **Render** — it runs the engine, which scaffolds the tree and **pre-fills** the
    `INTERFACES.md` / `DATA-MODEL.md` / `DESIGN-SYSTEM.md` tables from the plan:
@@ -210,8 +210,8 @@ If you don't pass `--fidelity`, it is derived from mode + level
 | redesign + light | `embed` | New architecture, faithful behavior → inline references. |
 | redesign + complex | `describe` | Clean-slate rewrite → describe intent, don't copy code. |
 
-> **Always copied verbatim:** translations, schema, and config land under `data/`
-> regardless of fidelity — you can't faithfully "rewrite" data.
+> **Always copied verbatim** (recognized secret values are redacted): translations, schema, and
+> config land under `data/` regardless of fidelity — you can't faithfully "rewrite" data.
 
 ---
 
@@ -271,7 +271,7 @@ are produced by [`src/prd/render.ts`](./src/prd/render.ts) and flushed to disk b
 analyzed file, so it grows linearly with the repo (tens of KB on a mid-size project, far more on
 a large one); `SUMMARY.md` is a few KB and bounded. Slice the inventory with `jq` when you need a
 specific field — see
-[`references/scale-and-context.md`](./skills/reconstruct/references/scale-and-context.md).
+[`references/procedure.md`](./skills/reconstruct/references/procedure.md).
 
 ### Re-running is guarded
 
@@ -391,11 +391,11 @@ Once the `reconstruction/` folder exists, rebuild feature-by-feature:
 3. Use `data/` (translations, schema, config) and `source/` (when `fidelity=mirror`) as
    ground truth.
 
-The full reasoning checklist lives in
-[`references/rebuild-instructions.md`](./skills/reconstruct/references/rebuild-instructions.md); the PRD shapes
-are in [`references/prd-light-template.md`](./skills/reconstruct/references/prd-light-template.md) and
-[`references/prd-complex-template.md`](./skills/reconstruct/references/prd-complex-template.md); architecture
-guidance is in [`references/architecture-analysis.md`](./skills/reconstruct/references/architecture-analysis.md).
+What a PRD must contain is in
+[`references/buildability-checklist.md`](./skills/reconstruct/references/buildability-checklist.md), with a filled
+example; how to continue, refresh or hand over a tree is in
+[`references/procedure.md`](./skills/reconstruct/references/procedure.md); architecture guidance is in
+[`references/analysis-playbook.md`](./skills/reconstruct/references/analysis-playbook.md).
 
 ---
 
@@ -484,7 +484,7 @@ node scripts/analyze.mjs --install-rea          # explains, shows the command, a
 node scripts/analyze.mjs --install-rea --yes    # already agreed: no prompt
 ```
 
-It runs `npm install --global rea-agents` (MIT, npm registry), which puts `rea` on `PATH`, the
+It runs `npm install --global rea-agents@6.10.1` (MIT, npm registry), which puts `rea` on `PATH`, the
 only thing `--rea` needs. In a terminal it then offers `rea setup`, rea's own interactive
 registration of its MCP server and skill with your agents, which shows its plan before
 changing anything. Without a terminal and without `--yes`, it runs nothing and exits 2. It warns
@@ -494,7 +494,8 @@ earlier 26.x are unsupported).
 **By hand**, the same steps:
 
 ```bash
-npm install --global rea-agents     # or: curl -fsSL https://raw.githubusercontent.com/morluto/rea/main/install.sh | bash
+npm install --global rea-agents@6.10.1   # the release reconstruct pins
+# or, not pinned: curl -fsSL https://raw.githubusercontent.com/morluto/rea/main/install.sh | bash
 rea setup                           # optional: register with your agents (review the plan; --dry-run to preview)
 rea doctor --json                   # read-only audit of the install
 ```

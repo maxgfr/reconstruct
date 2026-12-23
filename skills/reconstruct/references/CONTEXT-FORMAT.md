@@ -1,77 +1,38 @@
-# CONTEXT.md Format
+# `CONTEXT.md` and decision records
 
-## Structure
+## `CONTEXT.md`: the glossary
 
 ```md
-# {Context Name}
-
-{One or two sentence description of what this context is and why it exists.}
+# {Name}
+{One or two sentences.}
 
 ## Language
-
-**Order**:
-{A concise description of the term}
-_Avoid_: Purchase, transaction
-
-**Invoice**:
-A request for payment sent to a customer after delivery.
-_Avoid_: Bill, payment request
-
-**Customer**:
-A person or organization that places orders.
-_Avoid_: Client, buyer, account
+**Order**: A customer's request for products.
+_Avoid_: purchase, transaction
 
 ## Relationships
-
 - An **Order** produces one or more **Invoices**
-- An **Invoice** belongs to exactly one **Customer**
 
 ## Example dialogue
-
-> **Dev:** "When a **Customer** places an **Order**, do we create the **Invoice** immediately?"
-> **Domain expert:** "No — an **Invoice** is only generated once a **Fulfillment** is confirmed."
+> **Dev:** "Is the **Invoice** created with the **Order**?"
+> **Expert:** "No, once a **Fulfillment** is confirmed."
 
 ## Flagged ambiguities
-
-- "account" was used to mean both **Customer** and **User** — resolved: these are distinct concepts.
+- "account" meant both **Customer** and **User**: they are two things.
 ```
 
-## Rules
+Only terms of this product, one sentence each, saying what the thing is and not how it works. Pick one
+word and list the others as `_Avoid_`. Add a term when it is settled, not at the end.
 
-- **Be opinionated.** When multiple words exist for the same concept, pick the best one and list the others as aliases to avoid.
-- **Flag conflicts explicitly.** If a term is used ambiguously, call it out in "Flagged ambiguities" with a clear resolution.
-- **Keep definitions tight.** One sentence max. Define what it IS, not what it does.
-- **Show relationships.** Use bold term names and express cardinality where obvious.
-- **Only include terms specific to this project's context.** General programming concepts (timeouts, error types, utility patterns) don't belong even if the project uses them extensively. Before adding a term, ask: is this a concept unique to this context, or a general programming concept? Only the former belongs.
-- **Group terms under subheadings** when natural clusters emerge. If all terms belong to a single cohesive area, a flat list is fine.
-- **Write an example dialogue.** A conversation between a dev and a domain expert that demonstrates how the terms interact naturally and clarifies boundaries between related concepts.
+One file at the root is the normal case. If a `CONTEXT-MAP.md` exists, it lists several contexts: use the
+one that the subject belongs to, and ask if it is not clear.
 
-## Single vs multi-context repos
+## `docs/adr/NNNN-slug.md`: decisions
 
-**Single context (most repos):** One `CONTEXT.md` at the repo root.
+A title and one to three sentences: context, decision, why. Take the next free number. Add options or
+consequences only if a reader needs them.
 
-**Multiple contexts:** A `CONTEXT-MAP.md` at the repo root lists the contexts, where they live, and how they relate to each other:
-
-```md
-# Context Map
-
-## Contexts
-
-- [Ordering](./src/ordering/CONTEXT.md) — receives and tracks customer orders
-- [Billing](./src/billing/CONTEXT.md) — generates invoices and processes payments
-- [Fulfillment](./src/fulfillment/CONTEXT.md) — manages warehouse picking and shipping
-
-## Relationships
-
-- **Ordering → Fulfillment**: Ordering emits `OrderPlaced` events; Fulfillment consumes them to start picking
-- **Fulfillment → Billing**: Fulfillment emits `ShipmentDispatched` events; Billing consumes them to generate invoices
-- **Ordering ↔ Billing**: Shared types for `CustomerId` and `Money`
-```
-
-The skill infers which structure applies:
-
-- If `CONTEXT-MAP.md` exists, read it to find contexts
-- If only a root `CONTEXT.md` exists, single context
-- If neither exists, create a root `CONTEXT.md` lazily when the first term is resolved
-
-When multiple contexts exist, infer which one the current topic relates to. If unclear, ask.
+Write one only when the decision is hard to reverse, **and** surprising without its context, **and** the
+result of a real trade-off. Typical: the shape of the system, a database or auth provider, an ownership
+boundary, a deliberate departure from the usual way, a constraint that the code does not show, an
+option rejected for a reason that is not obvious.

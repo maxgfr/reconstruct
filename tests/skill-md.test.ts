@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
@@ -48,5 +48,17 @@ describe("SKILL.md is installable by the `skills` CLI", () => {
   it("describes the brainstorm capability", () => {
     const data = parse(frontmatter) as Record<string, unknown>;
     expect((data.description as string).toLowerCase()).toContain("brainstorm");
+  });
+
+  // An agent reads SKILL.md on every run and a reference when a step needs it, so
+  // both cost context each time. --help already carries the flags, and the
+  // scaffold's callouts say what each section needs.
+  it("keeps SKILL.md and the references short", () => {
+    expect(statSync(join(SKILL_DIR, "SKILL.md")).size).toBeLessThanOrEqual(10_000);
+    const refs = join(SKILL_DIR, "references");
+    const tooLong = readdirSync(refs)
+      .filter((name) => name.endsWith(".md"))
+      .filter((name) => statSync(join(refs, name)).size > 8_500);
+    expect(tooLong).toEqual([]);
   });
 });
