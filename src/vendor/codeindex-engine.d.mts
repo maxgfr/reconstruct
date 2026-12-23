@@ -1,6 +1,6 @@
-declare const ENGINE_VERSION = "2.32.6";
+declare const ENGINE_VERSION = "2.32.7";
 declare const SCHEMA_VERSION = 5;
-declare const EXTRACTOR_VERSION = 29;
+declare const EXTRACTOR_VERSION = 30;
 declare const UNNAMED_RECEIVER = "?";
 type FileKind = "code" | "doc" | "config" | "asset" | "other";
 type EdgeKind = "contains" | "doc-link" | "import" | "call" | "extends" | "implements" | "use" | "mention";
@@ -49,6 +49,7 @@ interface RawRelation {
     from: string;
     to: string;
     line: number;
+    within?: string;
 }
 interface ImportAlias {
     local: string;
@@ -74,6 +75,8 @@ interface FileRecord {
         name: string;
         line: number;
         receiver?: string;
+        receiverIs?: "new" | "value";
+        within?: string;
     }[];
     importedNames?: string[];
     importAliases?: ImportAlias[];
@@ -224,7 +227,7 @@ declare const BINARY_EXT: Set<string>;
 /** An observed exclusion. Directory contents are not enumerated. */
 interface WalkSkip {
     rel: string;
-    reason: "binary-ext" | "lockfile" | "over-max-bytes" | "gitignored" | "minified" | "symlink-outside-root" | "broken-symlink" | "directory-symlink" | "file-symlink" | "ignore-dir" | "nested-repo" | "installed-skill" | "filter" | "unreadable";
+    reason: "binary-ext" | "lockfile" | "over-max-bytes" | "gitignored" | "minified" | "symlink-outside-root" | "broken-symlink" | "directory-symlink" | "file-symlink" | "ignore-dir" | "nested-repo" | "installed-skill" | "filter" | "unreadable" | "index-output";
     directory: boolean;
     size?: number;
     /** For "gitignored": the rule that decided it — its file, 1-based line, and pattern as written. */
@@ -256,6 +259,8 @@ interface WalkOptions {
     binaryExtensions?: ReadonlySet<string>;
     /** Called before entering a directory or accepting a file. False prunes it. */
     filter?: (entry: WalkEntry) => boolean;
+    /** Files the caller wrote itself (posix rel): left out before they count for anything, `maxFiles` included. */
+    isOutput?: (rel: string) => boolean;
     /** Observe exclusions without retaining a second inventory in memory. */
     onSkip?: (entry: WalkSkip) => void;
 }
@@ -280,6 +285,8 @@ declare function walk(root: string, opts?: WalkOptions): WalkResult;
 /** Compatibility reader; use readTextEx when empty, binary and unreadable differ. */
 declare function readText(abs: string): string;
 
+type LinkTargets = Map<string, boolean>;
+
 interface RepoScan {
     root: string;
     commit?: string;
@@ -293,6 +300,8 @@ interface RepoScan {
         rel: string;
         size: number;
     }[];
+    linkTargets?: LinkTargets;
+    outputs?: ReadonlySet<string>;
     contentUnchanged: boolean;
     cacheDirty: boolean;
 }
@@ -433,6 +442,7 @@ interface PersistedMeta {
         sha1?: string;
     };
     extraction?: ExtractionProfile;
+    linkTargets?: LinkTargets;
 }
 declare function toCacheMap(scan: RepoScan): PersistedCacheMap;
 type UnusableIndex = "absent" | "unreadable" | "corrupt" | "schema" | "extractor";
@@ -457,7 +467,7 @@ interface TreeDrift {
     reextract: number;
 }
 
-type IndexStaleness = UnusableIndex | "engine-version" | "extraction" | "files" | "graph.json" | "symbols.json";
+type IndexStaleness = UnusableIndex | "engine-version" | "extraction" | "files" | "linked-files" | "graph.json" | "symbols.json";
 interface IndexStatus {
     indexDir: string;
     present: boolean;
@@ -556,6 +566,8 @@ interface CodeInfo {
         name: string;
         line: number;
         receiver?: string;
+        receiverIs?: "new" | "value";
+        within?: string;
     }[];
     importedNames?: string[];
     importAliases?: ImportAlias[];
@@ -586,6 +598,8 @@ interface AstResult {
         name: string;
         line: number;
         receiver?: string;
+        receiverIs?: "new" | "value";
+        within?: string;
     }[];
     importedNames: string[];
     importAliases: ImportAlias[];
@@ -629,7 +643,7 @@ declare function tagsQueryStatus(key: string): TagsQueryStatus;
  */
 declare function extractTags(ext: string, content: string): TagDefinition[];
 
-declare const DEFAULT_GRAMMARS_URL = "https://github.com/maxgfr/codeindex/releases/download/v2.32.6/grammars-2.32.6.tar.gz";
+declare const DEFAULT_GRAMMARS_URL = "https://github.com/maxgfr/codeindex/releases/download/v2.32.7/grammars-2.32.7.tar.gz";
 interface GrammarsPullTarget {
     url: string;
     sha256Url?: string;
@@ -755,6 +769,8 @@ interface ResolveContext {
     luaRoots?: string[];
     svelteKitRoots?: string[];
     root?: string;
+    linkTargets?: LinkTargets;
+    outputs?: ReadonlySet<string>;
     elixirModules?: Map<string, string>;
     warnings: string[];
     jsMemo?: Map<string, Resolution>;
@@ -1087,6 +1103,12 @@ interface DiffSpec {
     mergeBase?: string;
     staged?: boolean;
 }
+/**
+ * Told why a git command failed, by the readers that otherwise answer as if it
+ * had found nothing: "nothing is untracked" and "could not look" are not the
+ * same review.
+ */
+type OnGitError = (error: string) => void;
 declare function isGitWorktree(dir: string): boolean;
 declare function resolveBaseRef(dir: string, base?: string): {
     ref: string;
@@ -1095,9 +1117,9 @@ declare function resolveBaseRef(dir: string, base?: string): {
 } | {
     error: string;
 };
-declare function diffFiles(dir: string, spec: DiffSpec): DiffFile[];
-declare function diffHunks(dir: string, spec: DiffSpec): Map<string, Hunk[]>;
-declare function untrackedFiles(dir: string): string[];
+declare function diffFiles(dir: string, spec: DiffSpec, onError?: OnGitError): DiffFile[];
+declare function diffHunks(dir: string, spec: DiffSpec, onError?: OnGitError): Map<string, Hunk[]>;
+declare function untrackedFiles(dir: string, onError?: OnGitError): string[];
 interface ChurnResult {
     churn: Map<string, number>;
     ok: boolean;
@@ -1108,7 +1130,7 @@ interface ChurnResult {
 declare function gitChurn(dir: string, opts?: {
     since?: string;
 }): ChurnResult;
-declare function changedSince(dir: string, ref: string): Set<string>;
+declare function changedSince(dir: string, ref: string, onError?: OnGitError): Set<string>;
 
 interface SearchHit {
     file: string;
@@ -2061,4 +2083,4 @@ declare function byKey<T>(keyOf: (x: T) => string): (a: T, b: T) => number;
 
 declare function runCli(rawArgv: string[]): Promise<void>;
 
-export { type ArchRule, BINARY_EXT, type BrokenImport, type BuildIndexOptions, type BuiltinRule, CORE_GRAMMARS, type CallerEntry, type CallerIndex, type CallerIndexOptions, type CallerSite, type ChangeCoupling, type ChangedSymbol, type ClusteredMermaidOptions, type ClusteredMermaidResult, type CodeInfo, type CodeLiteral, type CodeSymbol, type CouplingOptions, DEFAULT_DELTA_DEPTH, DEFAULT_GRAMMARS_URL, DEFAULT_MAX_FILES, type DeadCodeOptions, type DeadSymbol, type DeltaChange, type DeltaDiff, type DeltaError, type DeltaModule, type DeltaOptions, type DeltaResult, type DiffFile, type DiffSpec, type Direction, EMBED_VERSION, ENGINE_VERSION, EXTENDED_GRAMMARS, EXTRACTOR_VERSION, EXT_GRAMMAR, type Edge, type EdgeKind, type EditResult, type EmbedEndpointOptions, type EmbedPullTarget, type EmbeddingIndex, type EmbeddingRecord, type EmbeddingUnit, type Encoding, type ExplainedSearch, type ExplainedSemanticSearch, type ExtractedRecord, type FileCategory, type FileKind, type FileNode, type FileRecord, type FindSymbolOptions, type ForbiddenEdgeRule, type GrammarsPullResult, type GrammarsPullTarget, type GrammarsTier, type GrammarsTierName, type Graph, type GrepOptions, type GrepResult, type HierarchyRef, type Hotspot, type Hunk, IGNORE_DIRS, INDEX_DIR, type IgnoreRule, type ImpactResult, type ImpactedFile, type IndexArtifacts, type IndexStaleness, type IndexStatus, type IndexStatusOptions, LOCKFILES, type LiteralDuplication, type LiteralFamily, type LiteralSite, type LiteralsOptions, type LiteralsReport, type LspAgreement, type LspBlock, type LspCallers, type LspCallersBlock, type LspCapabilities, type LspConfig, type LspConfigSource, type LspIncomingCall, type LspMessage, type LspQueryOptions, type LspRef, type LspReferences, type LspServerConfig, type LspServerStatus, type LspSession, type LspSessionOptions, LspSessionPool, type LspStatus, LspTimeout, type LspTransport, MARKDOWN_EXT, MAX_FRAME_BYTES, type MarkdownInfo, type McpServerOptions, type MermaidOptions, type ModuleInfo, type ModuleNode, type NeighborLink, type NeighborResult, type Neighborhood, OffsetMap, type OnboardBrief, type OnboardOptions, type PathVerdict, type PathVerdictReason, type PersistedCacheEntry, type PersistedCacheMap, type PersistedMeta, type QueryExplanation, type QueryVerdict, RISK_WEIGHTS, type RawCallerIndex, type RawCallerSite, type RawRef, type RawRelation, type RenderScipOptions, type RepoMapOptions, type RepoScan, type Resolution, type ResolveContext, type ResolvedRelation, type RiskHotspot, type RuleSeverity, type RuleViolation, SCHEMA_VERSION, type ScanOptions, type ScanSkip, type ScanSummary, type SearchHit, type SearchOptions, type SearchResult, type SemanticQueryExplanation, type SemanticSearchOptions, type SemanticSearchResult, type ShResult, type StaticEmbedModel, type SurpriseEdge, type SymbolComplexity, type SymbolEdge, type SymbolEdgeKind, type SymbolGraph, type SymbolIndex, type SymbolMatch, type SymbolNode, type SymbolReferences, type TagDefinition, type TagsQueryStatus, type TermDiagnostic, type TestMap, type TextRead, type Tier, type TypeHierarchyEntry, UNNAMED_RECEIVER, type UnusableIndex, type WalkEntry, type WalkOptions, type WalkResult, type WalkSkip, type WalkedFile, type WarmGrammarsOptions, type WarmGrammarsResult, type WorkspaceInfo, type WorkspaceKind, type WorkspacePackage, agreementOf, allGrammarKeys, applyCentrality, basicTokenize, betweennessOf, brokenImports, buildArtifactsFromScan, buildCallerIndex, buildCodeRecord, buildEmbeddingIndex, buildEndpointIndex, buildGraph, buildIndexArtifacts, buildModules, buildRawCallerIndex, buildResolveContext, buildSymbolGraph, buildSymbolIndex, buildTypeHierarchy, byKey, byStr, callersWithLsp, categorize, changeCoupling, changedSince, checkRules, classify, clip, clipInline, columnOfSymbol, communityOf, compileGlobs, complexityOfSource, computeDelta, computeImportPairs, computeSurprises, computeSymbolRefs, computeTestMap, createFramer, decidingRule, deleteMemory, deltaFor, deltaOfDiff, deserializeEmbeddings, detectCommunities, detectWorkspaces, diffFiles, diffHunks, embedEndpointUrl, embedViaEndpoint, embeddingUnits, emptyDelta, enclosingSymbol, encode, encodeMessage, encodeQueryViaEndpoint, endpointModelId, ensureGrammars, escapeRegExp, explainQuery, explainSemantic, extToLang, extractAst, extractCode, extractGrammarsTarball, extractInParallel, extractMarkdown, extractRst, extractSymbols, extractTags, extractTarInto, fetchExpectedSha256, fetchGrammarsTarball, fileUri, findDeadCode, findLiteralDuplications, findReferences, findSymbol, foldText, formatDeltaPanel, gitChurn, grammarKeyForExt, grammarKeysForExts, grammarReady, grepRepo, grepRepoEx, hasEmbedModel, have, headCommit, healthzUrl, hubThreshold, impactOf, implementationsOf, indexStatus, insertAfterSymbol, insertBeforeSymbol, intDot, isCode, isDoc, isGitWorktree, isIgnored, isSurprising, isTestFile, isTestPath, keptCodeFiles, keywords, languageOf, listMemories, loadEmbedModel, loadLspConfig, locationsToRefs, lspStatus, lspUnavailable, memoryRefusal, neighborhood, neighborsOf, onboardBrief, openLspSession, pagerankOf, parseGitignore, parseLspConfig, parseRules, preloadArtifacts, preloadSession, probeEndpoint, pullGrammars, quantize, rankHotspots, rankedKeywords, readDeltaDiff, readMemory, readPersistedIndex, readText, readTextEx, referencesWithLsp, relFromUri, renderGraphJson, renderMermaid, renderMermaidClustered, renderRepoMap, renderScip, renderSymbolsJson, replaceSymbolBody, resolveBaseRef, resolveCallEdges, resolveDocLink, resolveEmbedEndpoint, resolveEmbedModelDir, resolveEmbedPullUrl, resolveGrammarsDir, resolveGrammarsPullTarget, resolveGrammarsTier, resolveImport, resolveLspConfigPath, resolveRelationEdges, resolveRelations, resolveUniqueSymbol, reverseClosure, rewriteCommand, riskHotspots, roundHalfToEven, rrf, runCli, runExtractWorker, runMcpServer, scanRepo, scanRepoParallel, scanSkips, scanSummary, searchIndex, searchSemantic, serializeEmbeddings, serverForLang, sh, sha1, sharedGrammarsCacheDir, shortHash, skipHistogram, slugify, spawnLspTransport, subtokens, symbolComplexity, symbolId, symbolsInHunks, symbolsOverview, tagsQueryStatus, testsForModule, tierForPath, toCacheMap, tokenize, typeEntry, uniqueSymbolDefs, unitHash, untestedModules, untrackedFiles, walk, warmGrammars, whyPath, wordpiece, workerCount, writeMemory };
+export { type ArchRule, BINARY_EXT, type BrokenImport, type BuildIndexOptions, type BuiltinRule, CORE_GRAMMARS, type CallerEntry, type CallerIndex, type CallerIndexOptions, type CallerSite, type ChangeCoupling, type ChangedSymbol, type ClusteredMermaidOptions, type ClusteredMermaidResult, type CodeInfo, type CodeLiteral, type CodeSymbol, type CouplingOptions, DEFAULT_DELTA_DEPTH, DEFAULT_GRAMMARS_URL, DEFAULT_MAX_FILES, type DeadCodeOptions, type DeadSymbol, type DeltaChange, type DeltaDiff, type DeltaError, type DeltaModule, type DeltaOptions, type DeltaResult, type DiffFile, type DiffSpec, type Direction, EMBED_VERSION, ENGINE_VERSION, EXTENDED_GRAMMARS, EXTRACTOR_VERSION, EXT_GRAMMAR, type Edge, type EdgeKind, type EditResult, type EmbedEndpointOptions, type EmbedPullTarget, type EmbeddingIndex, type EmbeddingRecord, type EmbeddingUnit, type Encoding, type ExplainedSearch, type ExplainedSemanticSearch, type ExtractedRecord, type FileCategory, type FileKind, type FileNode, type FileRecord, type FindSymbolOptions, type ForbiddenEdgeRule, type GrammarsPullResult, type GrammarsPullTarget, type GrammarsTier, type GrammarsTierName, type Graph, type GrepOptions, type GrepResult, type HierarchyRef, type Hotspot, type Hunk, IGNORE_DIRS, INDEX_DIR, type IgnoreRule, type ImpactResult, type ImpactedFile, type IndexArtifacts, type IndexStaleness, type IndexStatus, type IndexStatusOptions, LOCKFILES, type LiteralDuplication, type LiteralFamily, type LiteralSite, type LiteralsOptions, type LiteralsReport, type LspAgreement, type LspBlock, type LspCallers, type LspCallersBlock, type LspCapabilities, type LspConfig, type LspConfigSource, type LspIncomingCall, type LspMessage, type LspQueryOptions, type LspRef, type LspReferences, type LspServerConfig, type LspServerStatus, type LspSession, type LspSessionOptions, LspSessionPool, type LspStatus, LspTimeout, type LspTransport, MARKDOWN_EXT, MAX_FRAME_BYTES, type MarkdownInfo, type McpServerOptions, type MermaidOptions, type ModuleInfo, type ModuleNode, type NeighborLink, type NeighborResult, type Neighborhood, OffsetMap, type OnGitError, type OnboardBrief, type OnboardOptions, type PathVerdict, type PathVerdictReason, type PersistedCacheEntry, type PersistedCacheMap, type PersistedMeta, type QueryExplanation, type QueryVerdict, RISK_WEIGHTS, type RawCallerIndex, type RawCallerSite, type RawRef, type RawRelation, type RenderScipOptions, type RepoMapOptions, type RepoScan, type Resolution, type ResolveContext, type ResolvedRelation, type RiskHotspot, type RuleSeverity, type RuleViolation, SCHEMA_VERSION, type ScanOptions, type ScanSkip, type ScanSummary, type SearchHit, type SearchOptions, type SearchResult, type SemanticQueryExplanation, type SemanticSearchOptions, type SemanticSearchResult, type ShResult, type StaticEmbedModel, type SurpriseEdge, type SymbolComplexity, type SymbolEdge, type SymbolEdgeKind, type SymbolGraph, type SymbolIndex, type SymbolMatch, type SymbolNode, type SymbolReferences, type TagDefinition, type TagsQueryStatus, type TermDiagnostic, type TestMap, type TextRead, type Tier, type TypeHierarchyEntry, UNNAMED_RECEIVER, type UnusableIndex, type WalkEntry, type WalkOptions, type WalkResult, type WalkSkip, type WalkedFile, type WarmGrammarsOptions, type WarmGrammarsResult, type WorkspaceInfo, type WorkspaceKind, type WorkspacePackage, agreementOf, allGrammarKeys, applyCentrality, basicTokenize, betweennessOf, brokenImports, buildArtifactsFromScan, buildCallerIndex, buildCodeRecord, buildEmbeddingIndex, buildEndpointIndex, buildGraph, buildIndexArtifacts, buildModules, buildRawCallerIndex, buildResolveContext, buildSymbolGraph, buildSymbolIndex, buildTypeHierarchy, byKey, byStr, callersWithLsp, categorize, changeCoupling, changedSince, checkRules, classify, clip, clipInline, columnOfSymbol, communityOf, compileGlobs, complexityOfSource, computeDelta, computeImportPairs, computeSurprises, computeSymbolRefs, computeTestMap, createFramer, decidingRule, deleteMemory, deltaFor, deltaOfDiff, deserializeEmbeddings, detectCommunities, detectWorkspaces, diffFiles, diffHunks, embedEndpointUrl, embedViaEndpoint, embeddingUnits, emptyDelta, enclosingSymbol, encode, encodeMessage, encodeQueryViaEndpoint, endpointModelId, ensureGrammars, escapeRegExp, explainQuery, explainSemantic, extToLang, extractAst, extractCode, extractGrammarsTarball, extractInParallel, extractMarkdown, extractRst, extractSymbols, extractTags, extractTarInto, fetchExpectedSha256, fetchGrammarsTarball, fileUri, findDeadCode, findLiteralDuplications, findReferences, findSymbol, foldText, formatDeltaPanel, gitChurn, grammarKeyForExt, grammarKeysForExts, grammarReady, grepRepo, grepRepoEx, hasEmbedModel, have, headCommit, healthzUrl, hubThreshold, impactOf, implementationsOf, indexStatus, insertAfterSymbol, insertBeforeSymbol, intDot, isCode, isDoc, isGitWorktree, isIgnored, isSurprising, isTestFile, isTestPath, keptCodeFiles, keywords, languageOf, listMemories, loadEmbedModel, loadLspConfig, locationsToRefs, lspStatus, lspUnavailable, memoryRefusal, neighborhood, neighborsOf, onboardBrief, openLspSession, pagerankOf, parseGitignore, parseLspConfig, parseRules, preloadArtifacts, preloadSession, probeEndpoint, pullGrammars, quantize, rankHotspots, rankedKeywords, readDeltaDiff, readMemory, readPersistedIndex, readText, readTextEx, referencesWithLsp, relFromUri, renderGraphJson, renderMermaid, renderMermaidClustered, renderRepoMap, renderScip, renderSymbolsJson, replaceSymbolBody, resolveBaseRef, resolveCallEdges, resolveDocLink, resolveEmbedEndpoint, resolveEmbedModelDir, resolveEmbedPullUrl, resolveGrammarsDir, resolveGrammarsPullTarget, resolveGrammarsTier, resolveImport, resolveLspConfigPath, resolveRelationEdges, resolveRelations, resolveUniqueSymbol, reverseClosure, rewriteCommand, riskHotspots, roundHalfToEven, rrf, runCli, runExtractWorker, runMcpServer, scanRepo, scanRepoParallel, scanSkips, scanSummary, searchIndex, searchSemantic, serializeEmbeddings, serverForLang, sh, sha1, sharedGrammarsCacheDir, shortHash, skipHistogram, slugify, spawnLspTransport, subtokens, symbolComplexity, symbolId, symbolsInHunks, symbolsOverview, tagsQueryStatus, testsForModule, tierForPath, toCacheMap, tokenize, typeEntry, uniqueSymbolDefs, unitHash, untestedModules, untrackedFiles, walk, warmGrammars, whyPath, wordpiece, workerCount, writeMemory };
