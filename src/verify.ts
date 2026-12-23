@@ -958,6 +958,9 @@ export function formatVerifyReport(r: VerifyResult): string {
   if (r.ignored?.length) {
     lines.push(`  ⚠ ${r.ignored.length} ignored (unknown id): ${r.ignored.join(", ")} — not in VERIFY.todo.json (stale fragment?)`);
   }
-  lines.push(r.ok ? `  ✓ every requirement traces to the original source` : `  ✗ some requirements are refuted or unsupported (invented)`);
+  if (!r.ok) lines.push(`  ✗ some requirements are refuted or unsupported (invented)`);
+  // No refusal among the verdicts says nothing of the requirements without one.
+  else if (r.unadjudicated.length) lines.push(`  · no verdict refuses a requirement, but ${r.unadjudicated.length} requirement(s) still have no verdict`);
+  else lines.push(r.pairs ? `  ✓ every judged requirement traces to the original source` : `  · no requirement was judged`);
   return lines.join("\n");
 }

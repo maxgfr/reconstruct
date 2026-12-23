@@ -38434,7 +38434,9 @@ function formatVerifyReport(r) {
   if (r.ignored?.length) {
     lines.push(`  \u26A0 ${r.ignored.length} ignored (unknown id): ${r.ignored.join(", ")} \u2014 not in VERIFY.todo.json (stale fragment?)`);
   }
-  lines.push(r.ok ? `  \u2713 every requirement traces to the original source` : `  \u2717 some requirements are refuted or unsupported (invented)`);
+  if (!r.ok) lines.push(`  \u2717 some requirements are refuted or unsupported (invented)`);
+  else if (r.unadjudicated.length) lines.push(`  \xB7 no verdict refuses a requirement, but ${r.unadjudicated.length} requirement(s) still have no verdict`);
+  else lines.push(r.pairs ? `  \u2713 every judged requirement traces to the original source` : `  \xB7 no requirement was judged`);
   return lines.join("\n");
 }
 

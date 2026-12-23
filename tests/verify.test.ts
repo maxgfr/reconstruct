@@ -196,6 +196,18 @@ describe("applyVerdicts (gate)", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("the report never says a requirement was traced when nobody judged it", () => {
+    const dir = setup();
+    const traced = /✓ every (?:judged )?requirement traces/;
+    // The worklist folded back as it was written: no verdict at all.
+    const none = formatVerifyReport(applyVerdicts(dir, join(dir, "VERIFY.todo.json")));
+    expect(none).not.toMatch(traced);
+    expect(none).toMatch(/3 requirement\(s\) still have no verdict/);
+    expect(formatVerifyReport(reduceVerdicts([]))).not.toMatch(traced);
+    expect(formatVerifyReport(applyVerdicts(dir, writeVerdicts(dir, {})))).toMatch(traced);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("fails when a requirement is contradicted by the source (refuted)", () => {
     const dir = setup();
     const r = applyVerdicts(dir, writeVerdicts(dir, { C1: "refuted", C2: "supported", C3: "supported" }));
