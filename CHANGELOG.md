@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [2.29.37](https://github.com/maxgfr/reconstruct/compare/v2.29.36...v2.29.37) (2026-12-23)
+
+
+### Bug Fixes
+
+* **orchestrate:** put the safety rules and authority in the contracts ([b38a1c1](https://github.com/maxgfr/reconstruct/commit/b38a1c1d1e7b11a3ffa5c33d1074f5d8401e6afc))
+
 ## [2.29.36](https://github.com/maxgfr/reconstruct/compare/v2.29.35...v2.29.36) (2026-12-23)
 
 
