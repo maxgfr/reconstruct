@@ -161,9 +161,10 @@ const ADJUDICATE_SCHEMA = {
       type: "array",
       items: {
         type: "object",
-        required: ["claimId", "verdict", "note", "confidence", "authority"],
+        required: ["claimId", "fingerprint", "verdict", "note", "confidence", "authority"],
         properties: {
           claimId: { type: "string" },
+          fingerprint: { type: "string", description: "copied verbatim from the pair you judged" },
           verdict: { enum: ["supported", "partial", "refuted", "unsupported"] },
           note: { type: "string", description: "one line grounded in the evidence you read" },
           confidence: { enum: ["confirmed", "inferred", "gap"] },
@@ -335,7 +336,7 @@ ${footer}`,
 
 You adjudicate the requirement↔source verification gate of a reconstruction — judging whether each PRD requirement TRACES to the original code (faithful inference) or was invented.
 
-Worklist: \`${join(outAbs, "VERIFY.todo.json")}\` (\`pairs[]\`, each \`{ claimId, claim, feature, evidenceRef, digest }\`). Handle ONLY the pairs whose \`claimId\` is named in your prompt (\`ITEMS=<id,…>\`). If an ITEMS id is no longer in the worklist, skip it and say so in your note.
+Worklist: \`${join(outAbs, "VERIFY.todo.json")}\` (\`pairs[]\`, each \`{ claimId, claim, feature, evidenceRef, digest, fingerprint }\`). Handle ONLY the pairs whose \`claimId\` is named in your prompt (\`ITEMS=<id,…>\`). If an ITEMS id is no longer in the worklist, skip it and say so in your note.
 
 For EACH of your pairs:
 
@@ -345,7 +346,7 @@ For EACH of your pairs:
 4. Stamp \`authority\` — what vouches for the verdict: ${VALID_AUTHORITY.map((a) => `\`${a}\``).join(", ")}. \`plan\` is the interview, \`analyzer\` is rea evidence (\`rea:ev_…\`), \`agent\` is your own reasoning with nothing you can cite: a \`supported\` on \`agent\` authority is folded as \`partial\`.
 5. \`note\` is REQUIRED — one line grounded in what you read.
 
-Return (structured output): \`{ "verdicts": [{ "claimId", "verdict", "note", "confidence", "authority" }] }\` — your ITEMS only. The fold is fail-closed: \`--verify --apply\` re-resolves every \`evidenceRef\` against the inventory, so a fabricated citation is rejected.
+Return (structured output): \`{ "verdicts": [{ "claimId", "fingerprint", "verdict", "note", "confidence", "authority" }] }\` — your ITEMS only, each \`fingerprint\` copied verbatim from the pair: it names the text you judged. The fold is fail-closed: \`--verify --apply\` re-resolves every \`evidenceRef\` against the inventory, so a fabricated citation is rejected.
 ${footer}`,
   };
 }

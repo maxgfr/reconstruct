@@ -12,7 +12,7 @@ import { MAX_AGENTS, PHASES, SMALL_WORKLIST, batchSizeFor, listPhases, orchestra
 import { writeOutput } from "../src/output.js";
 import { render } from "../src/prd/render.js";
 import { applyFindings, runReview } from "../src/review.js";
-import { VALID_AUTHORITY, runVerify } from "../src/verify.js";
+import { VALID_AUTHORITY, applyVerdicts, runVerify } from "../src/verify.js";
 
 const ENGINE = "/opt/skills/reconstruct/scripts/analyze.mjs";
 const FIXTURE = fileURLToPath(new URL("./fixtures/sample-app", import.meta.url));
@@ -374,6 +374,27 @@ describe("orchestrate — contracts & runbook", () => {
     const row = JSON.parse(schema).properties.verdicts.items;
     expect(row.required).toContain("authority");
     expect(row.properties.authority.enum).toEqual(VALID_AUTHORITY);
+  });
+
+  // `claimId` is an ordinal: without the fingerprint, a fragment written for the
+  // previous worklist certifies whatever requirement now holds the same id.
+  it("adjudicator returns each pair's fingerprint, so a fragment for a rewritten requirement is refused", () => {
+    const dir = fullState({ pairs: 2 });
+    orchestrateRun(dir, ENGINE);
+    const schema = /^const SCHEMA = (.*)$/m.exec(readWf(dir, "adjudicate"))![1]!;
+    const row = JSON.parse(schema).properties.verdicts.items;
+    const adj = readFileSync(join(dir, "orchestration", "agents", "adjudicator.md"), "utf8");
+    expect(adj).toMatch(/"claimId", "fingerprint", "verdict"/);
+    const known: Record<string, string> = { verdict: "supported", note: "n", confidence: "confirmed", authority: "source" };
+    const todo = JSON.parse(readFileSync(join(dir, "VERIFY.todo.json"), "utf8"));
+    const verdicts = todo.pairs.map((p: any) => Object.fromEntries(row.required.map((k: string) => [k, known[k] ?? p[k]])));
+    const file = join(dir, "verdicts.json");
+    writeFileSync(file, JSON.stringify({ verdicts }));
+    expect(applyVerdicts(dir, file).ok).toBe(true);
+    const prd = join(dir, "features", "01-core", "PRD.md");
+    writeFileSync(prd, readFileSync(prd, "utf8").replace("The layout renders shell number 1", "The layout deletes shell number 1"));
+    runVerify(dir);
+    expect(() => applyVerdicts(dir, file)).toThrow(/C1\): stale fingerprint/);
   });
 
   it("adjudicator carries the verdict kinds + confidence labels and the harsher-verdict rule", () => {

@@ -52,7 +52,7 @@ const ENGINE = "<ENGINE>"
 const WORKLIST = "<OUT>/VERIFY.todo.json"
 const AGENTS = OUT + '/orchestration/agents'
 const BATCHES = [["C1","C2","C3","C4"]]
-const SCHEMA = {"type":"object","required":["verdicts"],"properties":{"verdicts":{"type":"array","items":{"type":"object","required":["claimId","verdict","note","confidence","authority"],"properties":{"claimId":{"type":"string"},"verdict":{"enum":["supported","partial","refuted","unsupported"]},"note":{"type":"string","description":"one line grounded in the evidence you read"},"confidence":{"enum":["confirmed","inferred","gap"]},"authority":{"enum":["source","test","config","manifest","doc","plan","analyzer","agent"]}}}}}}
+const SCHEMA = {"type":"object","required":["verdicts"],"properties":{"verdicts":{"type":"array","items":{"type":"object","required":["claimId","fingerprint","verdict","note","confidence","authority"],"properties":{"claimId":{"type":"string"},"fingerprint":{"type":"string","description":"copied verbatim from the pair you judged"},"verdict":{"enum":["supported","partial","refuted","unsupported"]},"note":{"type":"string","description":"one line grounded in the evidence you read"},"confidence":{"enum":["confirmed","inferred","gap"]},"authority":{"enum":["source","test","config","manifest","doc","plan","analyzer","agent"]}}}}}}
 
 function contract(name, extra) {
   return 'Read and follow the dispatch contract at ' + AGENTS + '/' + name + '.md VERBATIM.\\n'
