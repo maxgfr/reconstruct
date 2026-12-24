@@ -57,7 +57,7 @@ export function demoteHeadings(md: string, by = 1): string {
       out[out.length - 1] = `${"#".repeat(level)} ${(out[out.length - 1] as string).trim()}`;
       continue; // drop the underline
     }
-    const h = line.match(/^(\s{0,3})(#{1,6})(\s.*)?$/);
+    const h = line.match(/^(\s{0,3})(#{1,6})(\s[^\n]*)?$/);
     if (h?.[2]) {
       const hashes = "#".repeat(Math.min(6, h[2].length + by));
       out.push(`${h[1] ?? ""}${hashes}${h[3] ?? ""}`);

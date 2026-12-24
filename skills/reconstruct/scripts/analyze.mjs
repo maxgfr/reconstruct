@@ -36682,7 +36682,7 @@ import { basename as basename10, join as join44 } from "path";
 // src/prd/markdown.ts
 import { posix as posix9 } from "path";
 function fenceOpen(line2) {
-  const m = line2.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+  const m = line2.match(/^ {0,3}(`{3,}|~{3,})([^\n]*)$/);
   if (!m?.[1]) return null;
   const char = m[1][0];
   if (char === "`" && (m[2] ?? "").includes("`")) return null;
@@ -36871,7 +36871,7 @@ function demoteHeadings(md, by = 1) {
       out2[out2.length - 1] = `${"#".repeat(level)} ${out2[out2.length - 1].trim()}`;
       continue;
     }
-    const h = line2.match(/^(\s{0,3})(#{1,6})(\s.*)?$/);
+    const h = line2.match(/^(\s{0,3})(#{1,6})(\s[^\n]*)?$/);
     if (h?.[2]) {
       const hashes = "#".repeat(Math.min(6, h[2].length + by));
       out2.push(`${h[1] ?? ""}${hashes}${h[3] ?? ""}`);

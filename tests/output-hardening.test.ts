@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { analyze } from "../src/analyze.js";
 import { checkOutput } from "../src/check.js";
 import { writeOutput } from "../src/output.js";
+import { demoteHeadings, stripSourceMaterial } from "../src/prd/bundle.js";
 import { closesFence, codeFence, fenceOpen, rebaseLinks } from "../src/prd/markdown.js";
 import { render } from "../src/prd/render.js";
 import { applyFindings, runReview } from "../src/review.js";
@@ -83,6 +84,15 @@ describe("markdown fences and links", () => {
     expect(open).toEqual({ char: "`", len: 4 });
     expect(closesFence("```", open!)).toBe(false);
     expect(closesFence("````", open!)).toBe(true);
+  });
+
+  it("reads a document saved with CRLF line endings as the same document", () => {
+    const md = "# Title\n\n## Source material\n\n```sh\n## a comment in code\nsecret_source()\n```\n\n## Next\n\n```md\n# not a heading\n[e](../f)\n```\n";
+    const crlf = (s: string) => s.replaceAll("\n", "\r\n");
+    expect(fenceOpen("```ts\r")).toEqual({ char: "`", len: 3 });
+    expect(rebaseLinks(crlf(md), "features/x")).toBe(crlf(rebaseLinks(md, "features/x")));
+    expect(demoteHeadings(crlf(md))).toBe(crlf(demoteHeadings(md)));
+    expect(stripSourceMaterial(crlf(md))).not.toContain("secret_source()");
   });
 
   it("rebases relative links from a subdirectory, leaving code, anchors and URLs alone", () => {

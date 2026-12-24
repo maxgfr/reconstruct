@@ -12,7 +12,8 @@ export interface Fence {
 
 /** The fence a line opens, if it is an opening code fence. */
 export function fenceOpen(line: string): Fence | null {
-  const m = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+  // `[^\n]`, not `.`: a CRLF document leaves a `\r` that `.` does not match.
+  const m = line.match(/^ {0,3}(`{3,}|~{3,})([^\n]*)$/);
   if (!m?.[1]) return null;
   const char = m[1][0] as "`" | "~";
   // A backtick fence's info string cannot itself contain a backtick.
