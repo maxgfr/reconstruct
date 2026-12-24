@@ -38140,6 +38140,7 @@ function applyVerdicts(outDir, verdictsPath) {
   const problems = [];
   const unknown = [];
   const verdicts = [];
+  const judged = /* @__PURE__ */ new Set();
   for (const [i2, v] of list.entries()) {
     if (!v || typeof v.claimId !== "string") {
       problems.push(`row ${i2 + 1}: missing claimId`);
@@ -38167,6 +38168,11 @@ function applyVerdicts(outDir, verdictsPath) {
       problems.push(`row ${i2 + 1} (${v.claimId}): stale ${stale.join("/")} \u2014 it does not match the current worklist pair`);
       continue;
     }
+    if (judged.has(v.claimId)) {
+      problems.push(`row ${i2 + 1} (${v.claimId}): judged twice \u2014 keep one verdict per claimId`);
+      continue;
+    }
+    judged.add(v.claimId);
     const verdict = VALID.includes(v.verdict) ? v.verdict : void 0;
     const confidence = VALID_CONFIDENCE.includes(v.confidence) ? v.confidence : void 0;
     const authority = VALID_AUTHORITY.includes(v.authority) ? v.authority : void 0;

@@ -379,6 +379,17 @@ describe("orchestrate adjudicator fragments (ADJUDICATE_SCHEMA shape)", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("hard-errors on two verdicts for one claim, before any ledger is written", () => {
+    const dir = setup();
+    const f = join(dir, "verdicts.json");
+    const row = (verdict: string) => ({ claimId: "C1", verdict, note: "", confidence: "confirmed" });
+    writeFileSync(f, JSON.stringify({ verdicts: [row("refuted"), row("supported")] }));
+    expect(() => applyVerdicts(dir, f)).toThrow(/row 2 \(C1\): judged twice/);
+    expect(existsSync(join(dir, "VERIFY.json"))).toBe(false);
+    expect(existsSync(join(dir, "OBLIGATIONS.json"))).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("still accepts a null verdict as unadjudicated (mid-loop fragments)", () => {
     const dir = setup();
     const f = join(dir, "verdicts.json");

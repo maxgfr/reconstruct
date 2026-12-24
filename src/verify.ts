@@ -555,6 +555,7 @@ export function applyVerdicts(outDir: string, verdictsPath: string): VerifyResul
   const problems: string[] = [];
   const unknown: string[] = [];
   const verdicts: Verdict[] = [];
+  const judged = new Set<string>();
   for (const [i, v] of (list as any[]).entries()) {
     if (!v || typeof v.claimId !== "string") {
       problems.push(`row ${i + 1}: missing claimId`);
@@ -591,6 +592,13 @@ export function applyVerdicts(outDir: string, verdictsPath: string): VerifyResul
       problems.push(`row ${i + 1} (${v.claimId}): stale ${stale.join("/")} — it does not match the current worklist pair`);
       continue;
     }
+    // Two verdicts on one claim contradict each other in the ledgers: the gate
+    // fails on either, the obligations keep the last.
+    if (judged.has(v.claimId)) {
+      problems.push(`row ${i + 1} (${v.claimId}): judged twice — keep one verdict per claimId`);
+      continue;
+    }
+    judged.add(v.claimId);
     const verdict = VALID.includes(v.verdict) ? (v.verdict as VerdictKind) : (undefined as unknown as VerdictKind);
     const confidence = VALID_CONFIDENCE.includes(v.confidence) ? (v.confidence as ConfidenceKind) : undefined;
     const authority = VALID_AUTHORITY.includes(v.authority) ? (v.authority as EvidenceAuthority) : undefined;
