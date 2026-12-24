@@ -235,6 +235,45 @@ describe("orchestrate — emitted workflow", () => {
     expect(batchSizeFor("adjudicate", 12, 1)).toBe(1);
   });
 
+  // Batches never straddle two workspaces, so the number of agents depends on the groups.
+  it("caps and counts the agents of a monorepo per workspace", () => {
+    const monorepo = (workspaces: number, features: number) => {
+      const dir = mkdtempSync(join(tmpdir(), "rc-orch-ws-"));
+      const names = Array.from({ length: workspaces }, (_, i) => `packages/w${i}`);
+      writeFileSync(
+        join(dir, "inventory.json"),
+        JSON.stringify({
+          repoName: "mono",
+          workspaces: names.map((path) => ({ name: path, path })),
+          features: names.flatMap((path, w) =>
+            Array.from({ length: features }, (_, i) => ({
+              slug: `${w}-${i}`,
+              name: "f",
+              description: "",
+              kind: "feature",
+              files: [`${path}/${i}.ts`],
+              routes: [],
+            })),
+          ),
+        }),
+      );
+      const res = orchestrateRun(dir, ENGINE, { phase: "enrich-map" });
+      const batches = JSON.parse(readWf(dir, "enrich-map").match(/const BATCHES = (\[.*?\])\n/s)![1]!) as string[][];
+      const phase = listPhases(dir, ENGINE)[0]!;
+      expect(phase.agents).toBe(batches.length);
+      expect(Math.max(...batches.map((b) => b.length))).toBeLessThanOrEqual(phase.batch);
+      return { agents: batches.length, notice: res.notices.join("\n") };
+    };
+    const capped = monorepo(21, 3);
+    expect(capped.agents).toBeLessThanOrEqual(MAX_AGENTS);
+    expect(capped.notice).toContain(`→ ${capped.agents} agent(s)`);
+    expect(capped.notice).toContain(`(capped at ${MAX_AGENTS} agents)`);
+    // One agent per workspace is the floor: the notice must not claim the cap held.
+    const floor = monorepo(MAX_AGENTS + 2, 2);
+    expect(floor.agents).toBe(MAX_AGENTS + 2);
+    expect(floor.notice).not.toContain("capped at");
+  });
+
   it("reports the batching decision — a cap is never silent", () => {
     const dir = fullState({ pairs: 20 });
     const res = orchestrateRun(dir, ENGINE);

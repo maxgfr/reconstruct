@@ -39899,9 +39899,8 @@ function batchSizeFor(phase, items, override) {
   if (items <= 0) return base;
   return Math.max(base, Math.ceil(items / MAX_AGENTS));
 }
-function batchNotice(phase, items, batch, override) {
-  const agents = Math.ceil(items / batch);
-  const why = override !== void 0 ? " (--batch-size)" : batch > PHASE_BATCH[phase] ? ` (capped at ${MAX_AGENTS} agents)` : "";
+function batchNotice(phase, items, batch, agents, override) {
+  const why = override !== void 0 ? " (--batch-size)" : agents > MAX_AGENTS ? ` (one per workspace at least, above the usual ${MAX_AGENTS} agents)` : batch > PHASE_BATCH[phase] ? ` (capped at ${MAX_AGENTS} agents)` : "";
   return `phase "${phase}": ${items} item(s) \u2192 ${agents} agent(s), ${batch} item(s) each${why}.`;
 }
 function readJson2(path) {
@@ -39961,8 +39960,11 @@ function listPhases(outDir, engineAbs, batchOverride) {
   const adjReady = !!ver && Array.isArray(ver.pairs);
   const adjIds = adjReady ? ver.pairs.map((p) => p.claimId) : [];
   const shaped = (p) => {
-    const batch = batchSizeFor(p.name, p.items, batchOverride);
-    return { ...p, batch, agents: p.items ? Math.ceil(p.items / batch) : 0 };
+    let batch = batchSizeFor(p.name, p.items, batchOverride);
+    const agentsAt = (n) => p.groups.reduce((sum, ids) => sum + Math.ceil(ids.length / n), 0);
+    const largest = p.groups.reduce((max, ids) => Math.max(max, ids.length), 0);
+    if (batchOverride === void 0) while (batch < largest && agentsAt(batch) > MAX_AGENTS) batch++;
+    return { ...p, batch, agents: agentsAt(batch) };
   };
   return [
     shaped({
@@ -40056,9 +40058,8 @@ function orchestrateRun(outDir, engineAbs, opts = {}) {
       if (ph.items <= SMALL_WORKLIST) {
         notices.push(`phase "${ph.name}": only ${ph.items} item(s) \u2014 the sequential --eco path is equivalent and cheaper.`);
       }
-      const batch = batchSizeFor(ph.name, ph.items, opts.batchSize);
-      notices.push(batchNotice(ph.name, ph.items, batch, opts.batchSize));
-      write(`orchestration/${ph.name}.workflow.mjs`, phaseWorkflowScript(ph, out2, engineAbs, batch));
+      notices.push(batchNotice(ph.name, ph.items, ph.batch, ph.agents, opts.batchSize));
+      write(`orchestration/${ph.name}.workflow.mjs`, phaseWorkflowScript(ph, out2, engineAbs, ph.batch));
     }
   }
   write("orchestration/RUNBOOK.md", runbookMd(phases, out2, engineAbs));

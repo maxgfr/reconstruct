@@ -66,9 +66,15 @@ export function batchSizeFor(phase: PhaseName, items: number, override?: number)
 }
 
 /** How the batching decision reads in `--orchestrate` output — a cap is never silent. */
-export function batchNotice(phase: PhaseName, items: number, batch: number, override?: number): string {
-  const agents = Math.ceil(items / batch);
-  const why = override !== undefined ? " (--batch-size)" : batch > PHASE_BATCH[phase] ? ` (capped at ${MAX_AGENTS} agents)` : "";
+export function batchNotice(phase: PhaseName, items: number, batch: number, agents: number, override?: number): string {
+  const why =
+    override !== undefined
+      ? " (--batch-size)"
+      : agents > MAX_AGENTS
+        ? ` (one per workspace at least, above the usual ${MAX_AGENTS} agents)`
+        : batch > PHASE_BATCH[phase]
+          ? ` (capped at ${MAX_AGENTS} agents)`
+          : "";
   return `phase "${phase}": ${items} item(s) → ${agents} agent(s), ${batch} item(s) each${why}.`;
 }
 
@@ -88,7 +94,7 @@ export interface PhaseInfo {
   groups: string[][];
   /** Worklist items each subagent handles (`batchSizeFor`). */
   batch: number;
-  /** Subagents this phase would dispatch — `ceil(items / batch)`. */
+  /** Subagents this phase would dispatch — `ceil(ids / batch)` summed over `groups`. */
   agents: number;
   /** The engine command that produces the worklist when it is missing. */
   prerequisite: string;
@@ -174,8 +180,12 @@ export function listPhases(outDir: string, engineAbs: string, batchOverride?: nu
   // Attach the fan-out shape every phase would take, so `--list` answers "how
   // many agents will this cost?" without the caller re-deriving the policy.
   const shaped = (p: Omit<PhaseInfo, "batch" | "agents">): PhaseInfo => {
-    const batch = batchSizeFor(p.name, p.items, batchOverride);
-    return { ...p, batch, agents: p.items ? Math.ceil(p.items / batch) : 0 };
+    let batch = batchSizeFor(p.name, p.items, batchOverride);
+    // Batches stay within a group, so each group rounds up on its own.
+    const agentsAt = (n: number): number => p.groups.reduce((sum, ids) => sum + Math.ceil(ids.length / n), 0);
+    const largest = p.groups.reduce((max, ids) => Math.max(max, ids.length), 0);
+    if (batchOverride === undefined) while (batch < largest && agentsAt(batch) > MAX_AGENTS) batch++;
+    return { ...p, batch, agents: agentsAt(batch) };
   };
 
   return [
@@ -295,9 +305,8 @@ export function orchestrateRun(outDir: string, engineAbs: string, opts: Orchestr
       if (ph.items <= SMALL_WORKLIST) {
         notices.push(`phase "${ph.name}": only ${ph.items} item(s) — the sequential --eco path is equivalent and cheaper.`);
       }
-      const batch = batchSizeFor(ph.name, ph.items, opts.batchSize);
-      notices.push(batchNotice(ph.name, ph.items, batch, opts.batchSize));
-      write(`orchestration/${ph.name}.workflow.mjs`, phaseWorkflowScript(ph, out, engineAbs, batch));
+      notices.push(batchNotice(ph.name, ph.items, ph.batch, ph.agents, opts.batchSize));
+      write(`orchestration/${ph.name}.workflow.mjs`, phaseWorkflowScript(ph, out, engineAbs, ph.batch));
     }
   }
 
