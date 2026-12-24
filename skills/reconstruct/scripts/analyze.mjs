@@ -37827,15 +37827,24 @@ function itemText(line2) {
 function requirements(prd) {
   const out2 = [];
   let inSection = false;
-  for (const raw of prd.split(/\r?\n/)) {
+  let open = false;
+  let blank2 = false;
+  for (const { line: raw, code } of fencedLines(prd)) {
     const line2 = raw.trim();
     if (/^##\s/.test(line2)) {
       inSection = CLAIM_SECTIONS.some((h) => isSectionHeading(line2, h));
+      open = false;
       continue;
     }
     if (!inSection) continue;
-    const text = itemText(line2);
-    if (text !== void 0 && !isTrivial(text)) out2.push(text);
+    if (/^(?:[-*+]|\d+[.)])\s/.test(line2)) {
+      const text = itemText(line2);
+      open = text !== void 0 && !isTrivial(text);
+      if (open) out2.push(text);
+      blank2 = false;
+    } else if (line2 === "") blank2 = true;
+    else if (blank2 && !/^\s/.test(raw)) open = false;
+    else if (open && !code && !/^[#>|]/.test(line2)) out2[out2.length - 1] += ` ${line2}`;
   }
   return out2;
 }

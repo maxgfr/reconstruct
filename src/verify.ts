@@ -80,15 +80,26 @@ function itemText(line: string): string | undefined {
 function requirements(prd: string): string[] {
   const out: string[] = [];
   let inSection = false;
-  for (const raw of prd.split(/\r?\n/)) {
+  // The kept item the following lines may still belong to, and whether a blank
+  // line came since: a wrapped requirement is judged whole, not on its first line.
+  let open = false;
+  let blank = false;
+  for (const { line: raw, code } of fencedLines(prd)) {
     const line = raw.trim();
     if (/^##\s/.test(line)) {
       inSection = CLAIM_SECTIONS.some((h) => isSectionHeading(line, h));
+      open = false;
       continue;
     }
     if (!inSection) continue;
-    const text = itemText(line);
-    if (text !== undefined && !isTrivial(text)) out.push(text);
+    if (/^(?:[-*+]|\d+[.)])\s/.test(line)) {
+      const text = itemText(line);
+      open = text !== undefined && !isTrivial(text);
+      if (open) out.push(text as string);
+      blank = false;
+    } else if (line === "") blank = true;
+    else if (blank && !/^\s/.test(raw)) open = false;
+    else if (open && !code && !/^[#>|]/.test(line)) out[out.length - 1] += ` ${line}`;
   }
   return out;
 }

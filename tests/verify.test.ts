@@ -224,6 +224,37 @@ describe("applyVerdicts (gate)", () => {
   });
 });
 
+describe("a requirement wrapped over several lines", () => {
+  const wrapped = (rest: string) =>
+    `# Auth\n## Functional requirements\n- Keep each session record for\n  ${rest}\n- Passwords are hashed\n\n## Definition of done\n- [ ] x\n`;
+
+  it("is offered whole, and a verdict does not survive a change of its second line", () => {
+    const dir = scratch();
+    tree(dir, wrapped("thirty days."));
+    expect(runVerify(dir).pairs.map((p) => p.claim)).toEqual(["Keep each session record for thirty days.", "Passwords are hashed"]);
+    applyVerdicts(dir, writeVerdicts(dir, {}));
+    const semantic = () => {
+      const check = { errors: [] as string[], warnings: [] as string[] };
+      foldSemantic(dir, check);
+      return check.errors.join("\n");
+    };
+    expect(semantic()).toBe("");
+    writeFileSync(join(dir, "features", "01-auth", "PRD.md"), wrapped("ten years."));
+    expect(semantic()).toMatch(/1 verdict\(s\) were adjudicated against content that has since changed \(C1\)/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("takes in an indented paragraph of the item, but not a quote, a table, code or the next paragraph", () => {
+    const dir = scratch();
+    tree(
+      dir,
+      "# Auth\n## Functional requirements\n- Keep the audit log\n\n  for ten years.\n  > a remark\n  ```\n  code line\n  ```\n- 🧠 a callout to fill\n  with its own second line\n- Export the audit log\n\nA paragraph apart.\n",
+    );
+    expect(runVerify(dir).pairs.map((p) => p.claim)).toEqual(["Keep the audit log for ten years.", "Export the audit log"]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
 describe("orchestrate adjudicator fragments (ADJUDICATE_SCHEMA shape)", () => {
   function setup(): string {
     const dir = scratch();
