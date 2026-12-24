@@ -507,7 +507,9 @@ export function parseArgs(argv: string[]): Options {
             ? "--install-rea"
             : mcp
               ? "--mcp"
-              : "";
+              : unknowns && raw.apply !== undefined
+                ? "--unknowns --apply"
+                : "";
   if (json && writes) {
     fail(`--json prints and writes nothing, so it cannot be combined with ${writes} — drop --json (it goes with a run, --check, --unknowns or --compare)`, 2);
   }

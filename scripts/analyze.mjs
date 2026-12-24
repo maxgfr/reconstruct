@@ -42030,7 +42030,7 @@ function parseArgs(argv) {
     const mode2 = check ? "--check" : verify ? "--verify" : review ? "--review" : unknowns ? "--unknowns" : brainstorm ? "--brainstorm" : "--orchestrate";
     fail(`--scratch, --merge, --summary, --features and --specs cannot be combined with ${mode2} \u2014 it reads the tree and renders nothing`);
   }
-  const writes = verify ? "--verify" : review ? "--review" : brainstorm ? "--brainstorm" : orchestrate && !list ? "--orchestrate" : installRea2 ? "--install-rea" : mcp ? "--mcp" : "";
+  const writes = verify ? "--verify" : review ? "--review" : brainstorm ? "--brainstorm" : orchestrate && !list ? "--orchestrate" : installRea2 ? "--install-rea" : mcp ? "--mcp" : unknowns && raw.apply !== void 0 ? "--unknowns --apply" : "";
   if (json && writes) {
     fail(`--json prints and writes nothing, so it cannot be combined with ${writes} \u2014 drop --json (it goes with a run, --check, --unknowns or --compare)`, 2);
   }

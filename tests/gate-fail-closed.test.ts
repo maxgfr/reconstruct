@@ -232,4 +232,14 @@ describe("--json writes nothing", () => {
     expect(JSON.parse(r.stdout).unknowns.length).toBeGreaterThan(0);
     expect(existsSync(join(out, "UNKNOWNS.json"))).toBe(false);
   });
+
+  it("--unknowns --json refuses --apply, which saves the ledger", () => {
+    rmSync(join(out, "UNKNOWNS.json"), { force: true });
+    const updates = join(dir, "updates.json");
+    writeFileSync(updates, JSON.stringify([{ question: "Which warehouse?" }]));
+    const r = cli("--unknowns", "--json", "--apply", updates, "--out", out);
+    expect(existsSync(join(out, "UNKNOWNS.json"))).toBe(false);
+    expect(r.status).toBe(2);
+    expect(r.text).toContain("--unknowns --apply");
+  });
 });
