@@ -1,6 +1,6 @@
-declare const ENGINE_VERSION = "2.32.8";
+declare const ENGINE_VERSION = "2.32.11";
 declare const SCHEMA_VERSION = 5;
-declare const EXTRACTOR_VERSION = 31;
+declare const EXTRACTOR_VERSION = 34;
 declare const UNNAMED_RECEIVER = "?";
 type FileKind = "code" | "doc" | "config" | "asset" | "other";
 type EdgeKind = "contains" | "doc-link" | "import" | "call" | "extends" | "implements" | "use" | "mention";
@@ -643,7 +643,7 @@ declare function tagsQueryStatus(key: string): TagsQueryStatus;
  */
 declare function extractTags(ext: string, content: string): TagDefinition[];
 
-declare const DEFAULT_GRAMMARS_URL = "https://github.com/maxgfr/codeindex/releases/download/v2.32.8/grammars-2.32.8.tar.gz";
+declare const DEFAULT_GRAMMARS_URL = "https://github.com/maxgfr/codeindex/releases/download/v2.32.11/grammars-2.32.11.tar.gz";
 interface GrammarsPullTarget {
     url: string;
     sha256Url?: string;
@@ -765,6 +765,7 @@ interface ResolveContext {
     csharpNamespaces: Map<string, string[]>;
     jvm?: JvmIndex;
     csharpPrefix?: Map<string, string>;
+    csharpTypes?: Map<string, string>;
     dartPackages?: Map<string, string>;
     luaRoots?: string[];
     svelteKitRoots?: string[];
@@ -775,6 +776,9 @@ interface ResolveContext {
     warnings: string[];
     jsMemo?: Map<string, Resolution>;
     pyMemo?: Map<string, Resolution>;
+    pyMisses?: Set<string>;
+    goHomeMemo?: Map<string, GoModule | null>;
+    goMemo?: Map<string, Resolution>;
     cRootMemo?: Map<string, string | null>;
     rubyRootMemo?: Map<string, string | null>;
     phpPsr4Memo?: Map<string, string | null>;
@@ -892,7 +896,10 @@ declare function typeEntry(hierarchy: Map<string, TypeHierarchyEntry>, name: str
 
 type SymbolEdgeKind = "calls" | "extends" | "implements" | "overrides";
 interface SymbolNode {
-    /** Stable id: `file#Parent/name` for a member, `file#name` otherwise. */
+    /**
+     * Stable id: `file#Parent/name` for a member, `file#name` otherwise. The
+     * whole path (`file#Outer/Parent/name`) where the file has two such members.
+     */
     id: string;
     name: string;
     kind: string;
@@ -1098,6 +1105,7 @@ interface Hunk {
     start: number;
     end: number;
     approx?: boolean;
+    before?: true;
 }
 interface DiffSpec {
     mergeBase?: string;
@@ -2036,7 +2044,7 @@ interface NamedDef {
     exported: boolean;
     parent?: string;
 }
-declare function symbolsInHunks(defs: NamedDef[], hunks: Hunk[]): ChangedSymbol[];
+declare function symbolsInHunks(defs: NamedDef[], hunks: Hunk[], indented?: boolean): ChangedSymbol[];
 declare function brokenImports(scan: RepoScan, graph: Graph, removed: {
     path: string;
     renamedTo?: string;
@@ -2045,6 +2053,7 @@ declare function computeDelta(graph: Graph, symbols: SymbolIndex | undefined, di
     files: DiffFile[];
     hunks: Map<string, Hunk[]>;
     base: DeltaResult["base"];
+    partlyStaged?: ReadonlySet<string>;
     notes?: string[];
     broken?: BrokenImport[];
 }, depth?: number): DeltaResult;
@@ -2052,6 +2061,7 @@ interface DeltaDiff {
     base: DeltaResult["base"];
     files: DiffFile[];
     hunks: Map<string, Hunk[]>;
+    partlyStaged?: ReadonlySet<string>;
     notes: string[];
 }
 declare function readDeltaDiff(repo: string, opts?: DeltaOptions): DeltaDiff | DeltaError;
