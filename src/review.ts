@@ -280,7 +280,10 @@ function normalizeFindings(raw: any, source: string): ReviewFinding[] {
       verdict: f.verdict === "confirmed" || f.verdict === "refuted" ? f.verdict : null,
       verifierNote: typeof f.verifierNote === "string" ? f.verifierNote : "",
     };
-    finding.id = typeof f.id === "string" && f.id ? f.id : findingId(finding);
+    // An id is unique in its feature only: finders number their own findings
+    // `F1`, `F2`…, and two units would overwrite each other in the ledger.
+    const given = typeof f.id === "string" ? f.id : "";
+    finding.id = !given ? findingId(finding) : given.startsWith(`${f.feature}:`) ? given : `${f.feature}:${given}`;
     out.push(finding);
   }
   if (problems.length) {

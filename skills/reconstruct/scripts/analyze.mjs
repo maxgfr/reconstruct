@@ -39271,7 +39271,8 @@ function normalizeFindings(raw, source) {
       verdict: f.verdict === "confirmed" || f.verdict === "refuted" ? f.verdict : null,
       verifierNote: typeof f.verifierNote === "string" ? f.verifierNote : ""
     };
-    finding.id = typeof f.id === "string" && f.id ? f.id : findingId(finding);
+    const given = typeof f.id === "string" ? f.id : "";
+    finding.id = !given ? findingId(finding) : given.startsWith(`${f.feature}:`) ? given : `${f.feature}:${given}`;
     out2.push(finding);
   }
   if (problems.length) {

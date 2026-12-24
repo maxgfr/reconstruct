@@ -320,3 +320,30 @@ describe("a `units` submission", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("finding ids chosen by the reviewer", () => {
+  it("two features may use the same id: neither blocker hides the other", () => {
+    const dir = scratch();
+    tree(dir, FEAT);
+    runReview(dir);
+    const first = applyFindings(dir, writeFindings(dir, [blocker("01-auth", "p1", { id: "F1" }), blocker("02-billing", "p2", { id: "F1" })]));
+    expect(first.blockers).toBe(2);
+    expect(new Set(first.residual).size).toBe(2);
+    // Round 2 settles 02-billing only.
+    writeFileSync(join(dir, "features", "02-billing", "PRD.md"), "# Billing\nFixed.");
+    runReview(dir);
+    const second = applyFindings(dir, writeFindings(dir, []));
+    expect(second.ok).toBe(false);
+    expect(second.failures.map((f) => f.feature)).toEqual(["01-auth"]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("keeps an id copied back from REVIEW.json", () => {
+    const dir = scratch();
+    tree(dir, FEAT);
+    runReview(dir);
+    const [id] = applyFindings(dir, writeFindings(dir, [blocker("01-auth", "p1")])).residual;
+    expect(applyFindings(dir, writeFindings(dir, [blocker("01-auth", "p1 reworded", { id })])).residual).toEqual([id]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
