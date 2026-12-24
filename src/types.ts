@@ -953,4 +953,4 @@ export interface ReviewResult {
   baseline?: { archHash: string; features: { feature: string; prdHash: string }[] };
 }
 
-export const VERSION = "2.29.40";
+export const VERSION = "2.29.41";
