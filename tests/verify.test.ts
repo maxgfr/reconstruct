@@ -208,6 +208,21 @@ describe("applyVerdicts (gate)", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("the report never says a requirement was traced on partial, agent-only or gap verdicts", () => {
+    const dir = setup();
+    const traced = /✓ every (?:judged )?requirement traces/;
+    expect(formatVerifyReport(applyVerdicts(dir, writeVerdicts(dir, { C1: "partial" })))).not.toMatch(traced);
+    const file = writeVerdicts(dir, {});
+    const { pairs } = JSON.parse(readFileSync(file, "utf8"));
+    for (const weak of [{ authority: "agent" }, { confidence: "gap" }]) {
+      writeFileSync(file, JSON.stringify({ pairs: pairs.map((p: any, i: number) => (i < 2 ? { ...p, ...weak } : p)) }));
+      const report = formatVerifyReport(applyVerdicts(dir, file));
+      expect(report).not.toMatch(traced);
+      expect(report).toMatch(/2 of 3 judged requirement\(s\) are not fully traced/);
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("fails when a requirement is contradicted by the source (refuted)", () => {
     const dir = setup();
     const r = applyVerdicts(dir, writeVerdicts(dir, { C1: "refuted", C2: "supported", C3: "supported" }));

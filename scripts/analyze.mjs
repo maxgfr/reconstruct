@@ -38214,6 +38214,7 @@ function reduceVerdicts(verdicts, inv, external) {
     if (v.confidence && VALID_CONFIDENCE.includes(v.confidence)) confidence[v.confidence]++;
     else confidence.unlabeled++;
   }
+  const thin = verdicts.filter((v) => v.verdict === "partial" || v.verdict === "supported" && (v.authority === "agent" || v.confidence === "gap")).length;
   const failures = [];
   const unadjudicated = [];
   for (const v of verdicts) {
@@ -38243,7 +38244,8 @@ function reduceVerdicts(verdicts, inv, external) {
     failures,
     unadjudicated,
     confidence,
-    ...inferenceOnly.length ? { inferenceOnly } : {}
+    ...inferenceOnly.length ? { inferenceOnly } : {},
+    ...thin ? { thin } : {}
   };
 }
 var previewIds = (ids) => `${ids.slice(0, 6).join(", ")}${ids.length > 6 ? ", \u2026" : ""}`;
@@ -38447,6 +38449,8 @@ function formatVerifyReport(r) {
   }
   if (!r.ok) lines.push(`  \u2717 some requirements are refuted or unsupported (invented)`);
   else if (r.unadjudicated.length) lines.push(`  \xB7 no verdict refuses a requirement, but ${r.unadjudicated.length} requirement(s) still have no verdict`);
+  else if (r.thin)
+    lines.push(`  \xB7 no verdict refuses a requirement, but ${r.thin} of ${r.adjudicated} judged requirement(s) are not fully traced to the original source`);
   else lines.push(r.pairs ? `  \u2713 every judged requirement traces to the original source` : `  \xB7 no requirement was judged`);
   return lines.join("\n");
 }

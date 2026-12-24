@@ -786,6 +786,8 @@ export interface VerifyResult {
   ignored?: string[];
   /** Claim ids marked `supported` on agent authority alone — folded as `partial`. */
   inferenceOnly?: string[];
+  /** Verdicts that refuse nothing but trace nothing either: `partial`, agent inference, or confidence `gap`. */
+  thin?: number;
   /** Summary of the obligation ledger written alongside (OBLIGATIONS.json). */
   obligations?: { ledgerId: string; closureDigest: string; closed: number; open: number; failed: number };
 }

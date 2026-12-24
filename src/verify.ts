@@ -644,6 +644,9 @@ export function reduceVerdicts(verdicts: Verdict[], inv?: Inventory, external?: 
     else confidence.unlabeled++;
   }
 
+  // Judged, not refused, and still not traced: partial, agent inference or a gap.
+  const thin = verdicts.filter((v) => v.verdict === "partial" || (v.verdict === "supported" && (v.authority === "agent" || v.confidence === "gap"))).length;
+
   const failures: VerifyResult["failures"] = [];
   const unadjudicated: string[] = [];
   for (const v of verdicts) {
@@ -675,6 +678,7 @@ export function reduceVerdicts(verdicts: Verdict[], inv?: Inventory, external?: 
     unadjudicated,
     confidence,
     ...(inferenceOnly.length ? { inferenceOnly } : {}),
+    ...(thin ? { thin } : {}),
   };
 }
 
@@ -972,6 +976,8 @@ export function formatVerifyReport(r: VerifyResult): string {
   if (!r.ok) lines.push(`  ✗ some requirements are refuted or unsupported (invented)`);
   // No refusal among the verdicts says nothing of the requirements without one.
   else if (r.unadjudicated.length) lines.push(`  · no verdict refuses a requirement, but ${r.unadjudicated.length} requirement(s) still have no verdict`);
+  else if (r.thin)
+    lines.push(`  · no verdict refuses a requirement, but ${r.thin} of ${r.adjudicated} judged requirement(s) are not fully traced to the original source`);
   else lines.push(r.pairs ? `  ✓ every judged requirement traces to the original source` : `  · no requirement was judged`);
   return lines.join("\n");
 }
