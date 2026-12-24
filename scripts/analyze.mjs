@@ -39225,8 +39225,8 @@ function normalizeFindings(raw, source) {
   else if (Array.isArray(raw?.findings)) list = raw.findings;
   else if (Array.isArray(raw?.units)) {
     for (const [i2, u] of raw.units.entries()) {
-      if (u?.findings != null && !Array.isArray(u.findings)) problems.push(`unit ${i2 + 1}: \`findings\` must be an array`);
-      else for (const f of u?.findings ?? []) list.push(f && typeof f === "object" ? { ...f, feature: f.feature ?? u.feature } : f);
+      if (!Array.isArray(u?.findings)) problems.push(`unit ${i2 + 1}: \`findings\` must be an array \u2014 an empty one states a clean unit`);
+      else for (const f of u.findings) list.push(f && typeof f === "object" ? { ...f, feature: f.feature ?? u.feature } : f);
     }
   } else {
     problems.push('expected a bare array, { "findings": [...] } or { "units": [...] } \u2014 an empty array states a clean review');

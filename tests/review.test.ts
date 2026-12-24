@@ -304,3 +304,19 @@ describe("a tree with no feature PRDs", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("a `units` submission", () => {
+  it("rejects a unit without a `findings` array, and keeps the open blocker", () => {
+    const dir = scratch();
+    tree(dir, FEAT);
+    runReview(dir);
+    expect(applyFindings(dir, writeFindings(dir, [blocker("01-auth")])).ok).toBe(false);
+    const f = join(dir, "findings.json");
+    writeFileSync(f, JSON.stringify({ units: [{ feature: "01-auth", severity: "blocker", problem: "No deletion" }] }));
+    expect(() => applyFindings(dir, f)).toThrow(/unit 1: `findings` must be an array/);
+    expect(JSON.parse(readFileSync(join(dir, "REVIEW.json"), "utf8")).ok).toBe(false);
+    writeFileSync(f, JSON.stringify({ units: [{ feature: "01-auth", findings: [] }] }));
+    expect(applyFindings(dir, f).ok).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
