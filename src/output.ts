@@ -68,7 +68,9 @@ export function writeOutput(result: RenderResult, opts: Options): WriteReport {
   const artifacts = [...result.artifacts].sort((a, b) => Number(b.relPath === "inventory.json") - Number(a.relPath === "inventory.json"));
   assertInTree(opts.out, new Set([GENERATED_MANIFEST, ...artifacts.map((a) => a.relPath), ...result.copies.map((c) => relative(opts.out, c.to))]));
   if (!opts.standalone && !opts.force && !previous && !isReconstructOutput(opts.out)) {
-    const foreign = artifacts.filter((a) => existsSync(join(opts.out, a.relPath))).map((a) => a.relPath);
+    const foreign = [...artifacts.map((a) => a.relPath), ...result.copies.map((c) => toPosix(relative(opts.out, c.to)))].filter((rel) =>
+      existsSync(join(opts.out, rel)),
+    );
     if (foreign.length) {
       throw new Error(
         `${opts.out} is not a reconstruction and already holds ${foreign.length} file(s) this run would replace: ${foreign.slice(0, 5).join(", ")}` +

@@ -134,3 +134,25 @@ describe("files reconstruct did not write", () => {
     expect(readFileSync(join(out, "keep.txt"), "utf8")).toBe("x");
   });
 });
+
+describe("mirror copies onto files reconstruct did not write", () => {
+  it("a file already at a copy's destination stops the run, and --force replaces it", () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "rc-foreign-copy-")));
+    const repo = join(base, "repo");
+    const out = join(base, "out");
+    const notes = join(out, "data", "config", "package.json");
+    mkdirSync(repo);
+    writeFileSync(join(repo, "package.json"), '{"name":"demo"}');
+    mkdirSync(join(out, "data", "config"), { recursive: true });
+    writeFileSync(notes, "my notes");
+    const run = (...extra: string[]) => spawnSync(process.execPath, [BUNDLE, "--repo", repo, "--out", out, ...extra], { encoding: "utf8" });
+    const refused = run();
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain("data/config/package.json");
+    expect(readFileSync(notes, "utf8")).toBe("my notes");
+    expect(readdirSync(out)).toEqual(["data"]);
+    expect(run("--force").status).toBe(0);
+    expect(readFileSync(notes, "utf8")).toContain("demo");
+    rmSync(base, { recursive: true, force: true });
+  });
+});

@@ -37159,7 +37159,9 @@ function writeOutput(result, opts) {
   const artifacts = [...result.artifacts].sort((a, b) => Number(b.relPath === "inventory.json") - Number(a.relPath === "inventory.json"));
   assertInTree(opts.out, /* @__PURE__ */ new Set([GENERATED_MANIFEST, ...artifacts.map((a) => a.relPath), ...result.copies.map((c2) => relative12(opts.out, c2.to))]));
   if (!opts.standalone && !opts.force && !previous && !isReconstructOutput(opts.out)) {
-    const foreign = artifacts.filter((a) => existsSync16(join46(opts.out, a.relPath))).map((a) => a.relPath);
+    const foreign = [...artifacts.map((a) => a.relPath), ...result.copies.map((c2) => toPosix(relative12(opts.out, c2.to)))].filter(
+      (rel2) => existsSync16(join46(opts.out, rel2))
+    );
     if (foreign.length) {
       throw new Error(
         `${opts.out} is not a reconstruction and already holds ${foreign.length} file(s) this run would replace: ${foreign.slice(0, 5).join(", ")}${foreign.length > 5 ? ", \u2026" : ""} \u2014 choose another --out, or pass --force to replace them`
