@@ -68,9 +68,12 @@ export function writeOutput(result: RenderResult, opts: Options): WriteReport {
   const artifacts = [...result.artifacts].sort((a, b) => Number(b.relPath === "inventory.json") - Number(a.relPath === "inventory.json"));
   assertInTree(opts.out, new Set([GENERATED_MANIFEST, ...artifacts.map((a) => a.relPath), ...result.copies.map((c) => relative(opts.out, c.to))]));
   if (!opts.standalone && !opts.force && !previous && !isReconstructOutput(opts.out)) {
-    const foreign = [...artifacts.map((a) => a.relPath), ...result.copies.map((c) => toPosix(relative(opts.out, c.to)))].filter((rel) =>
-      existsSync(join(opts.out, rel)),
-    );
+    // A folder where a copy goes loses nothing: that copy fails, and is reported.
+    const replaced = result.copies.filter((c) => existsSync(c.to) && !statSync(c.to).isDirectory());
+    const foreign = [
+      ...artifacts.map((a) => a.relPath).filter((rel) => existsSync(join(opts.out, rel))),
+      ...replaced.map((c) => toPosix(relative(opts.out, c.to))),
+    ];
     if (foreign.length) {
       throw new Error(
         `${opts.out} is not a reconstruction and already holds ${foreign.length} file(s) this run would replace: ${foreign.slice(0, 5).join(", ")}` +
