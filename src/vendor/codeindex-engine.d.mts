@@ -1,6 +1,6 @@
-declare const ENGINE_VERSION = "2.32.7";
+declare const ENGINE_VERSION = "2.32.8";
 declare const SCHEMA_VERSION = 5;
-declare const EXTRACTOR_VERSION = 30;
+declare const EXTRACTOR_VERSION = 31;
 declare const UNNAMED_RECEIVER = "?";
 type FileKind = "code" | "doc" | "config" | "asset" | "other";
 type EdgeKind = "contains" | "doc-link" | "import" | "call" | "extends" | "implements" | "use" | "mention";
@@ -643,7 +643,7 @@ declare function tagsQueryStatus(key: string): TagsQueryStatus;
  */
 declare function extractTags(ext: string, content: string): TagDefinition[];
 
-declare const DEFAULT_GRAMMARS_URL = "https://github.com/maxgfr/codeindex/releases/download/v2.32.7/grammars-2.32.7.tar.gz";
+declare const DEFAULT_GRAMMARS_URL = "https://github.com/maxgfr/codeindex/releases/download/v2.32.8/grammars-2.32.8.tar.gz";
 interface GrammarsPullTarget {
     url: string;
     sha256Url?: string;
