@@ -31506,8 +31506,8 @@ function extractDependencies(repo, files, warnings, labelBase = "") {
   const requirementFiles = [...present].filter((p) => REQUIREMENTS_ROOT_RE.test(p) || REQUIREMENTS_DIR_RE.test(p)).sort((a, b) => a === "requirements.txt" ? -1 : b === "requirements.txt" ? 1 : cmp(a, b));
   for (const manifest of requirementFiles) {
     const deps = {};
-    for (const line2 of (read(repo, manifest) ?? "").split(/\r?\n/)) {
-      const req = parseRequirement(line2.replace(/(^|\s)#.*$/, ""));
+    for (const line2 of (read(repo, manifest) ?? "").replace(/\\\r?\n/g, " ").split(/\r?\n/)) {
+      const req = parseRequirement(line2.replace(/(^|\s)#.*$/, "").replace(/(^|\s)--?[A-Za-z].*$/, ""));
       if (req) deps[req[0]] = req[1];
     }
     const isDev = /dev|test/i.test(manifest.split("/").pop());

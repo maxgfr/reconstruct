@@ -116,6 +116,28 @@ describe("extractDependencies — requirements.txt line forms", () => {
   });
 });
 
+describe("extractDependencies — requirements.txt with hashes and options", () => {
+  it("reads a hashed lock file, and no option as a package", () => {
+    const { dir, files } = repo((w) =>
+      w(
+        "requirements.txt",
+        [
+          "--index-url=https://pypi.example.com/simple",
+          "flask==3.0.0 \\",
+          "    --hash=sha256:aaaa \\",
+          "    --hash=sha256:bbbb",
+          "    # via -r requirements.in",
+          "itsdangerous==2.1.2 --hash=sha256:cccc",
+          "celery \\",
+          "    >=5.3",
+        ].join("\n"),
+      ),
+    );
+    const pip = extractDependencies(dir, files).find((d) => d.manager === "pip");
+    expect(pip?.runtime).toEqual({ flask: "==3.0.0", itsdangerous: "==2.1.2", celery: ">=5.3" });
+  });
+});
+
 describe("extractDependencies — Gemfile nesting", () => {
   it("a nested block's `end` inside a dev group does not end the group", () => {
     const { dir, files } = repo((w) =>

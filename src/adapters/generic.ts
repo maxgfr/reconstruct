@@ -59,9 +59,11 @@ export function extractDependencies(repo: string, files: FileInfo[], warnings?: 
     .sort((a, b) => (a === "requirements.txt" ? -1 : b === "requirements.txt" ? 1 : cmp(a, b)));
   for (const manifest of requirementFiles) {
     const deps: Record<string, string> = {};
-    for (const line of (read(repo, manifest) ?? "").split(/\r?\n/)) {
-      // pip: a comment starts at a `#` preceded by whitespace.
-      const req = parseRequirement(line.replace(/(^|\s)#.*$/, ""));
+    // pip: a trailing backslash continues the line (`pip-compile --generate-hashes`).
+    for (const line of (read(repo, manifest) ?? "").replace(/\\\r?\n/g, " ").split(/\r?\n/)) {
+      // pip: a comment starts at a `#` preceded by whitespace, and an option
+      // (`--hash=…` after a requirement, `--index-url=…` alone) is not a package.
+      const req = parseRequirement(line.replace(/(^|\s)#.*$/, "").replace(/(^|\s)--?[A-Za-z].*$/, ""));
       if (req) deps[req[0]] = req[1];
     }
     const isDev = /dev|test/i.test(manifest.split("/").pop() as string);
