@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [2.29.39](https://github.com/maxgfr/reconstruct/compare/v2.29.38...v2.29.39) (2026-12-24)
+
+
+### Bug Fixes
+
+* **check:** fail on an emptied DATA-MODEL.md or INTERFACES.md ([533da31](https://github.com/maxgfr/reconstruct/commit/533da31686dea6453096246596d33478b72374f2))
+* **cli:** refuse --json with --unknowns --apply ([0be4609](https://github.com/maxgfr/reconstruct/commit/0be46092064e521818f03f6522edbb60de36ca9b))
+* **deps:** read requirements.txt with hashes and options ([81bdcbb](https://github.com/maxgfr/reconstruct/commit/81bdcbb61c4be667b545b73b9849970638a34b43))
+* **orchestrate:** count and cap the agents per workspace group ([c332db1](https://github.com/maxgfr/reconstruct/commit/c332db1cda86d41816dba2939a035f4e6e8d67b2))
+* **output:** refuse to replace a file that stands where a mirror copy goes ([789b3fa](https://github.com/maxgfr/reconstruct/commit/789b3fa5c058cc14e6a2adb58dd4a63611228b14))
+* **output:** refuse to replace files only, not a folder where a copy goes ([a26783d](https://github.com/maxgfr/reconstruct/commit/a26783dfc9f276b9af6134793e7eaa25a37e0e83))
+* **prd:** read code fences and headings in a CRLF document ([a97bebc](https://github.com/maxgfr/reconstruct/commit/a97bebcc035a7b153e238146fc5a0d400b371c35))
+* **review:** keep apart findings that share an id across features ([dbd6658](https://github.com/maxgfr/reconstruct/commit/dbd665800766a4d334c4357d6eca8bedac35db79))
+* **review:** reject a unit submitted without a findings array ([9f828cd](https://github.com/maxgfr/reconstruct/commit/9f828cde99435c16b59e0e2db7b0de34efc20d05))
+* **scratch:** put the glossary and the decisions in the bundles ([b2f78bc](https://github.com/maxgfr/reconstruct/commit/b2f78bc5417fa248093b739f04e4bbbd220b6f32))
+* **verify:** bind an adjudicator's verdicts to the text they judged ([a58463a](https://github.com/maxgfr/reconstruct/commit/a58463aebe26a64fc0e7e96272adce714c1597d5))
+* **verify:** judge a wrapped requirement whole, not on its first line ([be86938](https://github.com/maxgfr/reconstruct/commit/be86938ce0cd8271b21f4b9d95303131a863eeb8))
+* **verify:** reject two verdicts for one claim ([be0a3e1](https://github.com/maxgfr/reconstruct/commit/be0a3e158b7f61fcef0ba63dafd87abcbd80c745))
+* **verify:** stop announcing traced requirements on weak verdicts ([600d010](https://github.com/maxgfr/reconstruct/commit/600d010a90b5ad6da501e06c21bca26e53cddc9b))
+
 ## [2.29.38](https://github.com/maxgfr/reconstruct/compare/v2.29.37...v2.29.38) (2026-12-23)
 
 
