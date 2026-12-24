@@ -918,9 +918,15 @@ async function main(): Promise<void> {
     let pruneLine: string | undefined;
     let docs: string[];
     try {
-      pruneLine = formatPruneReport(writeOutput(render(inv, effOpts), effOpts));
-      // CONTEXT.md + ADRs: write only if absent so agent-authored versions win.
-      docs = writeArtifactsIfAbsent(renderScratchDocs(plan), effOpts.out);
+      // CONTEXT.md + ADRs: write only if absent so agent-authored versions win,
+      // in the bundles as on disk.
+      const scratchDocs = renderScratchDocs(plan);
+      const kept = scratchDocs.map((d) => {
+        const path = join(effOpts.out, d.relPath);
+        return existsSync(path) ? { ...d, content: readFileSync(path, "utf8") } : d;
+      });
+      pruneLine = formatPruneReport(writeOutput(render(inv, effOpts, kept), effOpts));
+      docs = writeArtifactsIfAbsent(scratchDocs, effOpts.out);
     } catch (e) {
       fail((e as Error).message);
     }

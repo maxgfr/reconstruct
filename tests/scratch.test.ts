@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -8,6 +9,8 @@ import { render } from "../src/prd/render.js";
 import { writeArtifactsIfAbsent } from "../src/output.js";
 import { overviewPrd, architectureDoc, interfacesDoc, dataModelDoc, featurePrd, rebuildDoc } from "../src/prd/templates.js";
 import type { Feature, Options, ScratchPlan } from "../src/types.js";
+
+const BUNDLE = fileURLToPath(new URL("../scripts/analyze.mjs", import.meta.url));
 
 function opts(overrides: Partial<Options> = {}): Options {
   return {
@@ -434,5 +437,26 @@ describe("loadPlan: entry shapes are validated up front", () => {
   it("still accepts the example plan and an explicit null i18n", () => {
     expect(() => loadPlan(withPlan(() => {}))).not.toThrow();
     expect(() => loadPlan(withPlan((p) => (p.i18n = null)))).not.toThrow();
+  });
+});
+
+describe("scratch bundles", () => {
+  it("carry the glossary and the decisions, in the version the tree keeps", () => {
+    const dir = mkdtempSync(join(tmpdir(), "scratch-bundle-"));
+    writeFileSync(join(dir, "plan.json"), JSON.stringify(tinyPlan()));
+    const out = join(dir, "out");
+    const run = (...extra: string[]) =>
+      spawnSync(process.execPath, [BUNDLE, "--scratch", "--plan", join(dir, "plan.json"), "--merge", "--specs", "--out", out, ...extra], { encoding: "utf8" });
+    expect(run().status).toBe(0);
+    for (const file of ["RECONSTRUCTION.md", "SPECS.md"]) {
+      const text = readFileSync(join(out, file), "utf8");
+      expect(text, file).toContain("A task to complete.");
+      expect(text, file).toContain("# Use Drizzle ORM");
+    }
+    writeFileSync(join(out, "CONTEXT.md"), "# Ours\n\nWritten by hand.\n");
+    expect(run("--force").status).toBe(0);
+    const text = readFileSync(join(out, "SPECS.md"), "utf8");
+    expect(text).toContain("Written by hand.");
+    expect(text).not.toContain("A task to complete.");
   });
 });

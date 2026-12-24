@@ -37093,7 +37093,7 @@ function summarize(inv, opts) {
 }
 
 // src/prd/render.ts
-function render(inv, opts) {
+function render(inv, opts, alongside = []) {
   const artifacts = [];
   const copies = [];
   artifacts.push({ relPath: "REBUILD.md", content: rebuildDoc(inv, opts) });
@@ -37125,10 +37125,10 @@ function render(inv, opts) {
     artifacts.push({ relPath: "FEATURES.md", content: mergeFeatures(artifacts, inv, opts) });
   }
   if (opts.specs) {
-    artifacts.push({ relPath: "SPECS.md", content: mergeSpecs(artifacts, inv, opts) });
+    artifacts.push({ relPath: "SPECS.md", content: mergeSpecs([...artifacts, ...alongside], inv, opts) });
   }
   if (opts.merge) {
-    artifacts.push({ relPath: "RECONSTRUCTION.md", content: mergeArtifacts(artifacts, inv, opts) });
+    artifacts.push({ relPath: "RECONSTRUCTION.md", content: mergeArtifacts([...artifacts, ...alongside], inv, opts) });
   }
   return { artifacts, copies };
 }
@@ -42372,8 +42372,13 @@ Then fold the returned fragments in yourself (single serial reducer) and run the
     let pruneLine2;
     let docs;
     try {
-      pruneLine2 = formatPruneReport(writeOutput(render(inv2, effOpts), effOpts));
-      docs = writeArtifactsIfAbsent(renderScratchDocs(plan), effOpts.out);
+      const scratchDocs = renderScratchDocs(plan);
+      const kept = scratchDocs.map((d) => {
+        const path = join59(effOpts.out, d.relPath);
+        return existsSync25(path) ? { ...d, content: readFileSync40(path, "utf8") } : d;
+      });
+      pruneLine2 = formatPruneReport(writeOutput(render(inv2, effOpts, kept), effOpts));
+      docs = writeArtifactsIfAbsent(scratchDocs, effOpts.out);
     } catch (e) {
       fail(e.message);
     }

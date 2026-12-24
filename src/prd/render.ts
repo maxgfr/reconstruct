@@ -4,8 +4,12 @@ import { overviewPrd, architectureDoc, interfacesDoc, dataModelDoc, designSystem
 import { renderSourceMaterial } from "./fidelity.js";
 import { mergeArtifacts, mergeFeatures, mergeSpecs, summarize } from "./bundle.js";
 
-/** Turn an inventory into the full set of files/copies for the reconstruction tree. */
-export function render(inv: Inventory, opts: Options): RenderResult {
+/**
+ * Turn an inventory into the full set of files/copies for the reconstruction tree.
+ * `alongside` are documents written apart from it (the scratch CONTEXT.md and
+ * ADRs): the whole-tree bundles must carry them too.
+ */
+export function render(inv: Inventory, opts: Options, alongside: Artifact[] = []): RenderResult {
   const artifacts: Artifact[] = [];
   const copies: CopyOp[] = [];
 
@@ -51,10 +55,10 @@ export function render(inv: Inventory, opts: Options): RenderResult {
     artifacts.push({ relPath: "FEATURES.md", content: mergeFeatures(artifacts, inv, opts) });
   }
   if (opts.specs) {
-    artifacts.push({ relPath: "SPECS.md", content: mergeSpecs(artifacts, inv, opts) });
+    artifacts.push({ relPath: "SPECS.md", content: mergeSpecs([...artifacts, ...alongside], inv, opts) });
   }
   if (opts.merge) {
-    artifacts.push({ relPath: "RECONSTRUCTION.md", content: mergeArtifacts(artifacts, inv, opts) });
+    artifacts.push({ relPath: "RECONSTRUCTION.md", content: mergeArtifacts([...artifacts, ...alongside], inv, opts) });
   }
 
   return { artifacts, copies };
