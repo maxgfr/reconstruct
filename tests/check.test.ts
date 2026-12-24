@@ -372,3 +372,16 @@ describe("checkOutput — hardening", () => {
     expect(() => checkOutput(dir)).not.toThrow();
   });
 });
+
+describe("checkOutput — zero-byte contracts", () => {
+  it("an emptied DATA-MODEL.md or INTERFACES.md fails like a hollow one", () => {
+    const dir = cleanTree();
+    write(dir, "architecture/DATA-MODEL.md", "");
+    write(dir, "architecture/INTERFACES.md", "");
+    const errors = checkOutput(dir).errors.join("\n");
+    expect(errors).toMatch(/DATA-MODEL\.md does not document entity `users`/);
+    expect(errors).toMatch(/DATA-MODEL\.md declares no entities/);
+    expect(errors).toMatch(/INTERFACES\.md does not document operation `posts\.list`/);
+    expect(errors).toMatch(/INTERFACES\.md declares no operations/);
+  });
+});

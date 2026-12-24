@@ -38724,13 +38724,13 @@ function checkOutput(outDir, opts = {}) {
     if (!findDoc(req)) errors.push(`missing required document: ${req}`);
   }
   scanScaffolding(docs, errors);
-  const dataModelDoc2 = findDoc("architecture/DATA-MODEL.md")?.content ?? "";
-  const interfacesDoc2 = findDoc("architecture/INTERFACES.md")?.content ?? "";
+  const dataModelDoc2 = findDoc("architecture/DATA-MODEL.md")?.content;
+  const interfacesDoc2 = findDoc("architecture/INTERFACES.md")?.content;
   const referencedEntities = /* @__PURE__ */ new Set();
   const names = (xs) => xs.filter((x) => typeof x === "string" && x !== "");
   for (const e of names((inv.dataModel ?? []).map((x) => x?.entity))) referencedEntities.add(e);
   for (const f of inv.features ?? []) for (const e of names(f?.entities ?? [])) referencedEntities.add(e);
-  if (dataModelDoc2) {
+  if (dataModelDoc2 !== void 0) {
     for (const e of referencedEntities) {
       if (!documents(dataModelDoc2, e)) {
         errors.push(`architecture/DATA-MODEL.md does not document entity \`${e}\` referenced by the plan/features`);
@@ -38740,7 +38740,7 @@ function checkOutput(outDir, opts = {}) {
   const referencedOps = /* @__PURE__ */ new Set();
   for (const i2 of names((inv.interfaces ?? []).map((x) => x?.path))) referencedOps.add(i2);
   for (const f of inv.features ?? []) for (const i2 of names(f?.interfaces ?? [])) referencedOps.add(i2);
-  if (interfacesDoc2) {
+  if (interfacesDoc2 !== void 0) {
     for (const op of referencedOps) {
       if (!documents(interfacesDoc2, op)) {
         errors.push(`architecture/INTERFACES.md does not document operation \`${op}\` referenced by the plan/features`);
@@ -38798,10 +38798,10 @@ function checkOutput(outDir, opts = {}) {
       }
     }
   }
-  if (dataModelDoc2 && !declaresEntities(dataModelDoc2)) {
+  if (dataModelDoc2 !== void 0 && !declaresEntities(dataModelDoc2)) {
     errors.push("architecture/DATA-MODEL.md declares no entities \u2014 the data model is empty; fill it before the tree is buildable");
   }
-  if (interfacesDoc2 && !declaresOperations(interfacesDoc2)) {
+  if (interfacesDoc2 !== void 0 && !declaresOperations(interfacesDoc2)) {
     errors.push("architecture/INTERFACES.md declares no operations \u2014 the interface surface is empty; enumerate it before the tree is buildable");
   }
   if (hasUI(inv)) {
@@ -38817,7 +38817,7 @@ function checkOutput(outDir, opts = {}) {
   if (inv.i18n?.locales?.length) {
     const transDir = join51(outDir, "data", "translations");
     const names2 = existsSync20(transDir) ? fileNames(transDir) : [];
-    const catalog = (findDoc("architecture/ARCHITECTURE.md")?.content ?? "") + "\n" + dataModelDoc2 + "\n" + interfacesDoc2 + "\n" + docs.filter((d) => /international|i18n|messages|locale/i.test(d.rel)).map((d) => d.content).join("\n");
+    const catalog = (findDoc("architecture/ARCHITECTURE.md")?.content ?? "") + "\n" + (dataModelDoc2 ?? "") + "\n" + (interfacesDoc2 ?? "") + "\n" + docs.filter((d) => /international|i18n|messages|locale/i.test(d.rel)).map((d) => d.content).join("\n");
     for (const loc of inv.i18n.locales) {
       const inFiles = names2.some((n) => n.split("/").some((seg) => localeTag(seg.replace(/\.[^.]+$/, ""), loc)));
       const inCatalog = mentionsLocale(catalog, loc);

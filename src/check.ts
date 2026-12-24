@@ -160,15 +160,16 @@ export function checkOutput(outDir: string, opts: { repo?: string } = {}): Check
   //    documented in the architecture docs. (Inventory carries these on the
   //    scratch path; on the code path the agent fills the docs by hand and the
   //    scaffolding scan above is the primary gate.)
-  const dataModelDoc = findDoc("architecture/DATA-MODEL.md")?.content ?? "";
-  const interfacesDoc = findDoc("architecture/INTERFACES.md")?.content ?? "";
+  // Undefined = missing (reported above); an empty document is there, and must fail.
+  const dataModelDoc = findDoc("architecture/DATA-MODEL.md")?.content;
+  const interfacesDoc = findDoc("architecture/INTERFACES.md")?.content;
 
   const referencedEntities = new Set<string>();
   // A hand-edited inventory may carry anything: only string names are references.
   const names = (xs: unknown[]): string[] => xs.filter((x): x is string => typeof x === "string" && x !== "");
   for (const e of names((inv.dataModel ?? []).map((x) => x?.entity))) referencedEntities.add(e);
   for (const f of inv.features ?? []) for (const e of names(f?.entities ?? [])) referencedEntities.add(e);
-  if (dataModelDoc) {
+  if (dataModelDoc !== undefined) {
     for (const e of referencedEntities) {
       if (!documents(dataModelDoc, e)) {
         errors.push(`architecture/DATA-MODEL.md does not document entity \`${e}\` referenced by the plan/features`);
@@ -179,7 +180,7 @@ export function checkOutput(outDir: string, opts: { repo?: string } = {}): Check
   const referencedOps = new Set<string>();
   for (const i of names((inv.interfaces ?? []).map((x) => x?.path))) referencedOps.add(i);
   for (const f of inv.features ?? []) for (const i of names(f?.interfaces ?? [])) referencedOps.add(i);
-  if (interfacesDoc) {
+  if (interfacesDoc !== undefined) {
     for (const op of referencedOps) {
       if (!documents(interfacesDoc, op)) {
         errors.push(`architecture/INTERFACES.md does not document operation \`${op}\` referenced by the plan/features`);
@@ -262,10 +263,10 @@ export function checkOutput(outDir: string, opts: { repo?: string } = {}): Check
   //    inventory carries no dataModel/interfaces so the reference checks above are
   //    vacuous. An architecture doc emptied of its contract (no callouts left, but
   //    no entities/operations either) must still fail: a hollow tree is not buildable.
-  if (dataModelDoc && !declaresEntities(dataModelDoc)) {
+  if (dataModelDoc !== undefined && !declaresEntities(dataModelDoc)) {
     errors.push("architecture/DATA-MODEL.md declares no entities — the data model is empty; fill it before the tree is buildable");
   }
-  if (interfacesDoc && !declaresOperations(interfacesDoc)) {
+  if (interfacesDoc !== undefined && !declaresOperations(interfacesDoc)) {
     errors.push("architecture/INTERFACES.md declares no operations — the interface surface is empty; enumerate it before the tree is buildable");
   }
 
@@ -293,9 +294,9 @@ export function checkOutput(outDir: string, opts: { repo?: string } = {}): Check
     const catalog =
       (findDoc("architecture/ARCHITECTURE.md")?.content ?? "") +
       "\n" +
-      dataModelDoc +
+      (dataModelDoc ?? "") +
       "\n" +
-      interfacesDoc +
+      (interfacesDoc ?? "") +
       "\n" +
       docs
         .filter((d) => /international|i18n|messages|locale/i.test(d.rel))
