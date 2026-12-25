@@ -1,4 +1,4 @@
-declare const ENGINE_VERSION = "2.32.11";
+declare const ENGINE_VERSION = "2.32.12";
 declare const SCHEMA_VERSION = 5;
 declare const EXTRACTOR_VERSION = 34;
 declare const UNNAMED_RECEIVER = "?";
@@ -643,7 +643,7 @@ declare function tagsQueryStatus(key: string): TagsQueryStatus;
  */
 declare function extractTags(ext: string, content: string): TagDefinition[];
 
-declare const DEFAULT_GRAMMARS_URL = "https://github.com/maxgfr/codeindex/releases/download/v2.32.11/grammars-2.32.11.tar.gz";
+declare const DEFAULT_GRAMMARS_URL = "https://github.com/maxgfr/codeindex/releases/download/v2.32.12/grammars-2.32.12.tar.gz";
 interface GrammarsPullTarget {
     url: string;
     sha256Url?: string;
